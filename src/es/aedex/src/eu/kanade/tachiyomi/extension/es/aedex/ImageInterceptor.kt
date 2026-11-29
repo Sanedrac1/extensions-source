@@ -7,8 +7,10 @@ import eu.kanade.tachiyomi.multisrc.catharsis.descramble
 import keiyoushi.network.Fetch
 import keiyoushi.network.fetch
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.sha256
 import keiyoushi.utils.toJsonRequestBody
 import keiyoushi.utils.xor
+import keiyoushi.utils.xorInPlace
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -37,8 +39,8 @@ class ImageInterceptor(
         val index = parts[4].toInt()
         val chapterKey = parts[5]
 
-        val response = try {
-            proceedPage(chain, request, keys)
+        val (response, visit) = try {
+            proceedPage(chain, request, keys) to keys
         } catch (_: OutdatedVisitException) {
             // The site forgot the visit this URL came from, so take the page from a new one
             val session = renewSession(chapterKey, keys.seed)?.takeIf { index < it.pageCount } ?: throw OutdatedVisitException()
@@ -46,27 +48,35 @@ class ImageInterceptor(
                 .url(session.imageUrl(index, chapterKey))
                 .fetch(Fetch.XHR.from(session.readerUrl))
                 .build()
-            proceedPage(chain, renewed, session.keys)
+            proceedPage(chain, renewed, session.keys) to session.keys
         }
         if (!response.isSuccessful) return response
 
-        // The scramble key, XOR key and gutter ride masked in X-Page-Meta; the plain headers are a fallback
-        val meta = PageMeta.unmask(response.header("X-Page-Meta"), keys.signer.sessionKey, request.url.pathSegments[2])
-        val pageXorKey = meta?.xor ?: response.header("X-Page-Xor")?.toIntOrNull()
-        val scrambleKey = meta?.key ?: response.header("X-Page-Key").orEmpty()
-        // The reader spaces the shuffled strips apart by this many px
-        val tileGutter = meta?.gutter ?: response.header("X-Tile-Gutter")?.toIntOrNull() ?: 0
+        val handle = response.request.url.pathSegments[2]
+        val contentType = response.body.contentType() ?: MEDIA_TYPE
+        val rawBytes = response.body.use { it.bytes() }
 
+        // Newer pages carry their keys in a masked binary trailer; headers are then a decoy
+        val trailer = rawBytes.pageTrailer(visit.token, handle)
+        val meta = if (trailer == null) PageMeta.unmask(response.header("X-Page-Meta"), visit.signer.sessionKey, handle) else null
+        val pageXorKey = trailer?.xorKey ?: meta?.xor ?: response.header("X-Page-Xor")?.toIntOrNull()
+        val scrambleKey = trailer?.key ?: meta?.key ?: response.header("X-Page-Key").orEmpty()
+        // The reader spaces the shuffled strips apart by this many px
+        val tileGutter = trailer?.gutter ?: meta?.gutter ?: response.header("X-Tile-Gutter")?.toIntOrNull() ?: 0
+
+        val payloadSize = rawBytes.size - (trailer?.totalSize ?: 0)
         // Plain, the page's XOR key, then 0x43 for older chapters, like the site's reader
-        val header = response.body.source().peek().readByteArray(HEADER_SIZE)
+        val header = rawBytes.copyOf(minOf(HEADER_SIZE, payloadSize))
         val xorKey = listOfNotNull(0, pageXorKey, LEGACY_XOR_KEY).firstOrNull { isImageHeader(header.xor(it)) }
-        if (xorKey == null) {
-            response.close()
-            throw IOException("Unknown page image format")
+            ?: throw IOException("Unknown page image format")
+        val imageBytes = rawBytes.copyOf(payloadSize).apply { if (xorKey != 0) xorInPlace(xorKey) }
+        if (scrambleKey.isBlank()) {
+            val buffer = Buffer().write(imageBytes)
+            return response.newBuilder()
+                .body(buffer.asResponseBody(contentType, buffer.size))
+                .build()
         }
-        val plain = if (xorKey == 0) response else response.xor(xorKey)
-        if (scrambleKey.isBlank()) return plain
-        val image = plain.body.use { BitmapFactory.decodeStream(it.byteStream()) }
+        val image = BitmapFactory.decodeStream(imageBytes.inputStream())
             ?: throw IOException("Undecodable page image")
         val result = descramble(image, tileGutter) { width, height -> tilePlan(mulberry32(scrambleKey.hashCode()), width, height) }
         image.recycle()
@@ -132,12 +142,35 @@ class ImageInterceptor(
 
     companion object {
         private const val LEGACY_XOR_KEY = 0x43
-        private const val HEADER_SIZE = 12L
+        private const val HEADER_SIZE = 12
         private const val MIN_LIVE_TTL = 5_000L
         private const val LIVE_MARGIN = 5_000L
         private val MEDIA_TYPE = "image/jpeg".toMediaType()
     }
 }
+
+private class PageTrailer(val key: String, val xorKey: Int, val gutter: Int, val totalSize: Int)
+
+// Like the reader's extract_trailer: magic, XOR key, gutter, key length and key, masked with
+// sha256("t:m0:handle") + sha256("t:m1:handle"), then its length in 2 bytes
+private fun ByteArray.pageTrailer(token: String, handle: String): PageTrailer? {
+    if (size < 2) return null
+    val length = ((this[size - 2].toInt() and 0xFF) shl 8) or (last().toInt() and 0xFF)
+    val mask = "$token:m0:$handle".sha256() + "$token:m1:$handle".sha256()
+    if (length !in TRAILER_MAGIC.size + 3..minOf(mask.size, size - 2)) return null
+    val data = copyOfRange(size - 2 - length, size - 2).xorInPlace(mask)
+    if (!data.copyOf(TRAILER_MAGIC.size).contentEquals(TRAILER_MAGIC)) return null
+    val keyLength = data[6].toInt() and 0xFF
+    if (7 + keyLength > length) return null
+    return PageTrailer(
+        key = data.copyOfRange(7, 7 + keyLength).decodeToString(),
+        xorKey = data[4].toInt() and 0xFF,
+        gutter = data[5].toInt() and 0xFF,
+        totalSize = length + 2,
+    )
+}
+
+private val TRAILER_MAGIC = byteArrayOf(0xAE.toByte(), 0xDE.toByte(), 0x58, 0x01)
 
 // The reader's page shuffle generator
 private fun mulberry32(seed: Int): () -> Double {
