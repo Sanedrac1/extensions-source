@@ -12,6 +12,8 @@ import eu.kanade.tachiyomi.multisrc.catharsis.ReaderPassRequest
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
+import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.fetch
@@ -63,6 +65,81 @@ abstract class Aedex :
 
     // fecha_publicacion has no offset; the site shows date_created
     override fun chapterDate(chapter: ChapterDto) = Instant.tryParse(chapter.dateCreated)
+
+    override suspend fun fetchMangaUpdate(
+        manga: SManga,
+        chapters: List<SChapter>,
+        fetchDetails: Boolean,
+        fetchChapters: Boolean,
+    ): SMangaUpdate {
+        val html = client.get("$baseUrl/$mangaPath/${manga.url}", Fetch.DOCUMENT).body.string()
+        val payload = NEXT_F_REGEX.findAll(html).joinToString("") { match ->
+            match.groupValues[1].parseAs<String>()
+        }
+        val infoJson = extractInfoJson(payload)
+            ?: throw IOException("No se encontró la información del manga en la página")
+        val info = infoJson.parseAs<MangaDto>()
+        val packedChapters = extractPackedChapters(payload)
+            ?: throw IOException("No se encontró packedChapters en la página")
+        val decodedChapters = decodePackedChapters(packedChapters, info.id.toString(), info.slug)
+            .parseAs<List<ChapterDto>>()
+            .filter { it.estado == null || it.estado == "publicado" }
+            .sortedWith(compareByDescending<ChapterDto> { it.temporada }.thenByDescending { it.numero })
+            .map { it.toSChapter(manga.url, info.scanlator, chapterDate(it)) }
+        return SMangaUpdate(info.toSManga(mangaKey(info), baseUrl), decodedChapters)
+    }
+
+    private fun extractInfoJson(payload: String): String? {
+        val marker = "\"info\":{"
+        val start = payload.indexOf(marker)
+        if (start == -1) return null
+        val objStart = start + marker.length - 1
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in objStart until payload.length) {
+            val ch = payload[i]
+            when {
+                escaped -> escaped = false
+                ch == '\\' && inString -> escaped = true
+                ch == '"' -> inString = !inString
+                !inString && ch == '{' -> depth++
+                !inString && ch == '}' -> {
+                    depth--
+                    if (depth == 0) return payload.substring(objStart, i + 1)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun extractPackedChapters(payload: String): String? {
+        val ref = PACKED_REF_REGEX.find(payload)?.groupValues?.get(1) ?: return null
+        val header = Regex("""(?:^|\n)${Regex.escape(ref)}:T([0-9a-f]+),""").find(payload) ?: return null
+        val length = header.groupValues[1].toInt(16)
+        val start = header.range.last + 1
+        if (start + length > payload.length) return null
+        return payload.substring(start, start + length)
+    }
+
+    private fun decodePackedChapters(packed: String, id: String, slug: String): String {
+        val raw = Base64.decode(packed, Base64.DEFAULT)
+        val seed = "$id~$slug"
+        var state = FNV_OFFSET_BASIS
+        for (ch in seed) {
+            state = (state xor ch.code) * FNV_PRIME
+        }
+        if (state == 0) state = FALLBACK_SEED
+        val out = ByteArray(raw.size)
+        for (i in raw.indices) {
+            state = state xor (state shl 13)
+            state = state xor (state ushr 17)
+            state = state xor (state shl 5)
+            val mask = (state ushr 8) and 0xFF
+            out[i] = (raw[i].toInt() xor mask).toByte()
+        }
+        return out.decodeToString()
+    }
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         EditTextPreference(screen.context).apply {
@@ -358,6 +435,11 @@ abstract class Aedex :
         private const val MAX_ATTEMPTS = 3
         private val HEX_32_REGEX = Regex("^[0-9a-f]{32}$")
         private val LECTOR_REGEX = Regex("""window\.\w+\s*=\s*(?:JSON\.parse\(atob\("([^"]+)"\)\)|(\{[^;]+\}))""")
+        private val NEXT_F_REGEX = Regex("""self\.__next_f\.push\(\[1,\s*("(?:\\.|[^"\\])*")\]\)""")
+        private val PACKED_REF_REGEX = Regex(""""packedChapters"\s*:\s*"\$([^"]+)"""")
+        private const val FNV_OFFSET_BASIS = 0x811c9dc5.toInt()
+        private const val FNV_PRIME = 0x01000193
+        private const val FALLBACK_SEED = 0x9e3779b9.toInt()
     }
 }
 
