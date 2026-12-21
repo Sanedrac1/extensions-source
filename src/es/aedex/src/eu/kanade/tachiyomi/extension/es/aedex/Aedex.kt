@@ -73,9 +73,7 @@ abstract class Aedex :
         fetchChapters: Boolean,
     ): SMangaUpdate {
         val html = client.get("$baseUrl/$mangaPath/${manga.url}", Fetch.DOCUMENT).body.string()
-        val payload = NEXT_F_REGEX.findAll(html).joinToString("") { match ->
-            match.groupValues[1].parseAs<String>()
-        }
+        val payload = extractNextPayload(html)
         val infoJson = extractInfoJson(payload)
             ?: throw IOException("No se encontró la información del manga en la página")
         val info = infoJson.parseAs<MangaDto>()
@@ -87,6 +85,39 @@ abstract class Aedex :
             .sortedWith(compareByDescending<ChapterDto> { it.temporada }.thenByDescending { it.numero })
             .map { it.toSChapter(manga.url, info.scanlator, chapterDate(it)) }
         return SMangaUpdate(info.toSManga(mangaKey(info), baseUrl), decodedChapters)
+    }
+
+    private fun extractNextPayload(html: String): String {
+        val marker = "self.__next_f.push([1,"
+        val result = StringBuilder()
+        var pos = 0
+        while (true) {
+            val idx = html.indexOf(marker, pos)
+            if (idx == -1) break
+            var i = idx + marker.length
+            while (i < html.length && html[i].isWhitespace()) i++
+            if (i >= html.length || html[i] != '"') {
+                pos = i
+                continue
+            }
+            val start = i
+            i++
+            var escaped = false
+            while (i < html.length) {
+                val ch = html[i]
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    result.append(html.substring(start, i + 1).parseAs<String>())
+                    break
+                }
+                i++
+            }
+            pos = i + 1
+        }
+        return result.toString()
     }
 
     private fun extractInfoJson(payload: String): String? {
@@ -435,7 +466,6 @@ abstract class Aedex :
         private const val MAX_ATTEMPTS = 3
         private val HEX_32_REGEX = Regex("^[0-9a-f]{32}$")
         private val LECTOR_REGEX = Regex("""window\.\w+\s*=\s*(?:JSON\.parse\(atob\("([^"]+)"\)\)|(\{[^;]+\}))""")
-        private val NEXT_F_REGEX = Regex("""self\.__next_f\.push\(\[1,\s*("(?:\\.|[^"\\])*")\]\)""")
         private val PACKED_REF_REGEX = Regex(""""packedChapters"\s*:\s*"\$([^"]+)"""")
         private const val FNV_OFFSET_BASIS = 0x811c9dc5.toInt()
         private const val FNV_PRIME = 0x01000193
