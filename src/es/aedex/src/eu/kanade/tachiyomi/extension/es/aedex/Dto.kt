@@ -66,3 +66,15 @@ class AedexSessionDto(
 class AedexSessionUserDto(
     @SerialName("access_token") val accessToken: String? = null,
 )
+
+@Serializable
+class AedexMangaUuidListDto(
+    val data: List<AedexMangaUuidDto> = emptyList(),
+)
+
+@Serializable
+class AedexMangaUuidDto(
+    val slug: String? = null,
+    val nombre: String? = null,
+    val uuid: String? = null,
+)
