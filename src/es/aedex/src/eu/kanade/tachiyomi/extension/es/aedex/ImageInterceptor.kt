@@ -195,10 +195,11 @@ private fun boundaries(random: () -> Double, total: Int): IntArray {
     val bounds = IntArray(GRID + 1)
     bounds[GRID] = total
     val base = total / GRID
+    val minTile = minOf(MIN_TILE, maxOf(1, base))
     var position = 0
     for (i in 0 until GRID - 1) {
-        val max = total - position - (GRID - 1 - i) * MIN_TILE
-        position += (base + ((random() * 0.7 - 0.35) * base).roundToInt()).coerceIn(MIN_TILE, maxOf(MIN_TILE, max))
+        val max = total - position - (GRID - 1 - i) * minTile
+        position += (base + ((random() * 0.7 - 0.35) * base).roundToInt()).coerceIn(minTile, maxOf(minTile, max))
         bounds[i + 1] = position
     }
     return bounds

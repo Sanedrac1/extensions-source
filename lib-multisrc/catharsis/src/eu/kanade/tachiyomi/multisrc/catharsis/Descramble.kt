@@ -23,15 +23,24 @@ fun descramble(bitmap: Bitmap, gutter: Int = 0, plan: (width: Int, height: Int) 
             val width = tiles.cols[col + 1] - tiles.cols[col]
             val height = tiles.rows[row + 1] - tiles.rows[row]
             if (width <= 0 || height <= 0) continue
-            val count = width * height
-            if (tilePixels.size < count) tilePixels = IntArray(count)
             val colPosition = tiles.colOrder.indexOf(col)
             val rowPosition = tiles.rowOrder.indexOf(row)
             // Each shuffled strip has a gutter on both sides
             val srcX = srcCols[colPosition] + tileGutter * (2 * colPosition + 1)
             val srcY = srcRows[rowPosition] + tileGutter * (2 * rowPosition + 1)
-            bitmap.getPixels(tilePixels, 0, width, srcX, srcY, width, height)
-            output.setPixels(tilePixels, 0, width, tiles.cols[col], tiles.rows[row], width, height)
+            val dstX = tiles.cols[col]
+            val dstY = tiles.rows[row]
+            val clipLeft = maxOf(0, -srcX, -dstX)
+            val clipTop = maxOf(0, -srcY, -dstY)
+            val clipRight = minOf(width, bitmap.width - srcX, outputWidth - dstX)
+            val clipBottom = minOf(height, bitmap.height - srcY, outputHeight - dstY)
+            val copyWidth = clipRight - clipLeft
+            val copyHeight = clipBottom - clipTop
+            if (copyWidth <= 0 || copyHeight <= 0) continue
+            val count = copyWidth * copyHeight
+            if (tilePixels.size < count) tilePixels = IntArray(count)
+            bitmap.getPixels(tilePixels, 0, copyWidth, srcX + clipLeft, srcY + clipTop, copyWidth, copyHeight)
+            output.setPixels(tilePixels, 0, copyWidth, dstX + clipLeft, dstY + clipTop, copyWidth, copyHeight)
         }
     }
     return output
