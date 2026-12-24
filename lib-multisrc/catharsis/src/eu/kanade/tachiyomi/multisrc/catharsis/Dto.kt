@@ -17,6 +17,7 @@ class MangaListDto(
 class MangaDto(
     val id: Int,
     val slug: String,
+    val uuid: String? = null,
     private val nombre: String,
     @SerialName("portada_url") private val portadaUrl: String? = null,
     private val descripcion: String? = null,
@@ -33,7 +34,7 @@ class MangaDto(
     fun toSManga(mangaKey: String, baseUrl: String) = SManga.create().apply {
         url = mangaKey
         title = nombre
-        thumbnail_url = portadaUrl?.let { baseUrl.toHttpUrl().resolve("/assets/$it")?.toString() }
+        thumbnail_url = portadaUrl?.let { baseUrl.toHttpUrl().resolve("/assets/${it.removePrefix("/assets/")}")?.toString() }
         genre = buildList {
             tipo?.let { add(typeName(it)) }
             addAll(generos.map { it.genre.nombre })

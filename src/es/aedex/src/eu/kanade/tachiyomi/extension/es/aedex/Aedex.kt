@@ -10,6 +10,8 @@ import eu.kanade.tachiyomi.multisrc.catharsis.MangaDto
 import eu.kanade.tachiyomi.multisrc.catharsis.ReaderPassDto
 import eu.kanade.tachiyomi.multisrc.catharsis.ReaderPassRequest
 import eu.kanade.tachiyomi.source.ConfigurableSource
+import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
@@ -27,7 +29,9 @@ import keiyoushi.utils.tryParse
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonElement
 import okhttp3.FormBody
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -54,7 +58,32 @@ abstract class Aedex :
 
     override val mangaPath = "comic"
 
-    override fun mangaKey(manga: MangaDto) = manga.slug
+    override fun mangaKey(manga: MangaDto) = manga.uuid?.takeIf { it.isNotBlank() } ?: manga.slug
+
+    override suspend fun getPopularManga(page: Int): MangasPage {
+        ensureAccessToken()
+        return super.getPopularManga(page)
+    }
+
+    override suspend fun getLatestUpdates(page: Int): MangasPage {
+        ensureAccessToken()
+        return super.getLatestUpdates(page)
+    }
+
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
+        ensureAccessToken()
+        return super.getSearchMangaList(page, query, filters)
+    }
+
+    override suspend fun fetchFilterData(): JsonElement {
+        ensureAccessToken()
+        return super.fetchFilterData()
+    }
+
+    override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
+        ensureAccessToken()
+        return super.getMangaByUrl(url)
+    }
 
     // Must be a network interceptor so it runs AFTER OkHttp's BridgeInterceptor (which otherwise overwrites Cookie from CookieJar)
     override fun OkHttpClient.Builder.addReaderInterceptors(): OkHttpClient.Builder = addNetworkInterceptor(::sessionCookieInterceptor)
@@ -66,58 +95,26 @@ abstract class Aedex :
     // fecha_publicacion has no offset; the site shows date_created
     override fun chapterDate(chapter: ChapterDto) = Instant.tryParse(chapter.dateCreated)
 
-    private val uuidCache = java.util.concurrent.ConcurrentHashMap<String, String>()
-
     override suspend fun fetchMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val uuid = resolveComicUuid(manga)
-        val html = client.get("$baseUrl/$mangaPath/$uuid", Fetch.DOCUMENT).body.string()
+        val html = client.get("$baseUrl/$mangaPath/${manga.url}", Fetch.DOCUMENT).body.string()
         val payload = extractNextPayload(html)
         val infoJson = extractInfoJson(payload)
-            ?: throw IOException("No se encontró la información del manga en la página ($uuid)")
+            ?: throw IOException("No se encontró la información del manga en la página (${manga.url})")
         val info = infoJson.parseAs<MangaDto>()
+        val key = mangaKey(info)
         val packedChapters = extractPackedChapters(payload)
-            ?: throw IOException("No se encontró packedChapters en la página ($uuid)")
-        val decodedChapters = decodePackedChapters(packedChapters, info.id.toString(), info.slug)
+            ?: throw IOException("No se encontró packedChapters en la página ($key)")
+        val decodedChapters = decodePackedChapters(packedChapters, info.id.toString(), key)
             .parseAs<List<ChapterDto>>()
             .filter { it.estado == null || it.estado == "publicado" }
             .sortedWith(compareByDescending<ChapterDto> { it.temporada }.thenByDescending { it.numero })
-            .map { it.toSChapter(info.slug, info.scanlator, chapterDate(it)) }
-        return SMangaUpdate(info.toSManga(manga.url, baseUrl), decodedChapters)
-    }
-
-    private suspend fun resolveComicUuid(manga: SManga): String {
-        val key = manga.url.trim().trim('/')
-        if (UUID_REGEX.matches(key)) return key
-        uuidCache[key]?.let { return it }
-        if (manga.title.isNotBlank()) {
-            val url = "$apiUrl/mangas".toHttpUrl().newBuilder()
-                .addQueryParameter("page", "1")
-                .addQueryParameter("limit", "24")
-                .addQueryParameter("name", manga.title.trim())
-                .build()
-            val results = client.get(url, apiHeaders, Fetch.XHR).parseAs<AedexMangaUuidListDto>().data
-            val match = results.firstOrNull { it.slug == key }
-                ?: results.firstOrNull { it.nombre.equals(manga.title.trim(), ignoreCase = true) }
-                ?: results.singleOrNull()
-            match?.uuid?.takeIf { UUID_REGEX.matches(it) }?.let { resolved ->
-                uuidCache[key] = resolved
-                return resolved
-            }
-        }
-        client.get("$apiUrl/mangas/$key", apiHeaders, Fetch.XHR, ensureSuccess = false).use { response ->
-            if (response.isSuccessful) {
-                response.parseAs<AedexMangaUuidDto>().uuid?.takeIf { UUID_REGEX.matches(it) }?.let { resolved ->
-                    uuidCache[key] = resolved
-                    return resolved
-                }
-            }
-        }
-        throw IOException("No se pudo resolver el UUID del manga ($key)")
+            .map { it.toSChapter(key, info.scanlator, chapterDate(it)) }
+        return SMangaUpdate(info.toSManga(key, baseUrl), decodedChapters)
     }
 
     private fun extractNextPayload(html: String): String {
@@ -498,7 +495,6 @@ abstract class Aedex :
         private const val PASS_COOKIE = "ax_rp"
         private const val MAX_ATTEMPTS = 3
         private val HEX_32_REGEX = Regex("^[0-9a-f]{32}$")
-        private val UUID_REGEX = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOption.IGNORE_CASE)
         private val LECTOR_REGEX = Regex("""window\.\w+\s*=\s*(?:JSON\.parse\(atob\("([^"]+)"\)\)|(\{[^;]+\}))""")
         private val PACKED_REF_REGEX = Regex(""""packedChapters"\s*:\s*"\$([^"]+)"""")
         private const val FNV_OFFSET_BASIS = 0x811c9dc5.toInt()
