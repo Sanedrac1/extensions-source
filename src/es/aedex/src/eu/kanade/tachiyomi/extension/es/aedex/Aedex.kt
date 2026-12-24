@@ -30,6 +30,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
+import okhttp3.CacheControl
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -175,7 +176,9 @@ abstract class Aedex :
     }
 
     private fun extractPackedChapters(payload: String): String? {
-        val ref = PACKED_REF_REGEX.find(payload)?.groupValues?.get(1) ?: return null
+        val value = PACKED_VALUE_REGEX.find(payload)?.groupValues?.get(1) ?: return null
+        if (!value.startsWith("$")) return value
+        val ref = value.removePrefix("$")
         val header = Regex("""(?:^|\n)${Regex.escape(ref)}:T([0-9a-f]+),""").find(payload) ?: return null
         val length = header.groupValues[1].toInt(16)
         val start = header.range.last + 1
@@ -206,13 +209,27 @@ abstract class Aedex :
         EditTextPreference(screen.context).apply {
             key = PREF_SESSION_COOKIE
             title = "Cookie de sesión"
-            summary = "Pega el valor de __Secure-next-auth.session-token desde tu navegador en aedexnox.com"
+            summary = "Opcional si ya iniciaste sesión en WebView. Si está vacío, se usará la sesión del WebView automáticamente"
             dialogTitle = "Cookie de sesión (__Secure-next-auth.session-token)"
             setDefaultValue("")
         }.also(screen::addPreference)
     }
 
     private fun configuredSessionCookie(): String = preferences.getString(PREF_SESSION_COOKIE, "").orEmpty().trim()
+
+    private fun webViewSessionCookie(): String = client.cookieJar
+        .loadForRequest("$baseUrl/api/auth/session".toHttpUrl())
+        .filter { it.name == DEFAULT_SESSION_COOKIE || it.name.startsWith("$DEFAULT_SESSION_COOKIE.") }
+        .sortedBy { it.name }
+        .joinToString(";") { "${it.name}=${it.value}" }
+
+    private fun sessionCookieSnapshot(): Pair<String, Boolean>? {
+        val manual = configuredSessionCookie()
+        if (manual.isNotEmpty()) return "manual:$manual" to true
+        val webView = webViewSessionCookie()
+        if (webView.isNotEmpty()) return "webview:$webView" to false
+        return null
+    }
 
     private fun parseCookiePairs(raw: String): List<Pair<String, String>> {
         val cleaned = raw.removePrefix("Cookie:").removePrefix("cookie:").trim()
@@ -286,28 +303,35 @@ abstract class Aedex :
         )
     }
 
-    // Mints/refreshes the backend `access_token` from `/api/auth/session` using the configured session cookie
+    // Mints/refreshes the backend `access_token` from `/api/auth/session` using the configured cookie or WebView CookieJar
     private suspend fun ensureAccessToken(force: Boolean = false): Boolean {
-        val raw = configuredSessionCookie()
-        if (raw.isEmpty()) {
+        val (snapshot, isManual) = sessionCookieSnapshot() ?: run {
             cachedAccessToken = null
             tokenCookieSnapshot = null
             return false
         }
         return tokenLock.withLock {
-            if (!force && !cachedAccessToken.isNullOrEmpty() && tokenCookieSnapshot == raw) {
+            if (!force && !cachedAccessToken.isNullOrEmpty() && tokenCookieSnapshot == snapshot) {
                 return@withLock true
             }
             val fresh = runCatching {
-                client.get("$baseUrl/api/auth/session", headers, Fetch.XHR).parseAs<AedexSessionDto>().token()
+                client.get("$baseUrl/api/auth/session", headers, Fetch.XHR, CacheControl.FORCE_NETWORK)
+                    .parseAs<AedexSessionDto>()
+                    .token()
             }.getOrNull()
             if (fresh.isNullOrEmpty()) {
                 cachedAccessToken = null
-                throw IOException("La Cookie de sesión de Aedex caducó o no es válida. Actualízala en los ajustes de Aedex")
+                tokenCookieSnapshot = null
+                val message = if (isManual) {
+                    "La Cookie de sesión de Aedex caducó o no es válida. Actualízala en los ajustes de Aedex o borra el campo para usar WebView"
+                } else {
+                    "La sesión de Aedex en WebView caducó. Vuelve a iniciar sesión en WebView"
+                }
+                throw IOException(message)
             }
             val changed = fresh != cachedAccessToken
             cachedAccessToken = fresh
-            tokenCookieSnapshot = raw
+            tokenCookieSnapshot = snapshot
             changed || !force
         }
     }
@@ -427,7 +451,7 @@ abstract class Aedex :
     private suspend fun openReader(chapter: SChapter): Document = try {
         openReaderOnce(chapter)
     } catch (e: LoginRequiredException) {
-        if (configuredSessionCookie().isEmpty() || !ensureAccessToken(force = true)) throw e
+        if (sessionCookieSnapshot() == null || !ensureAccessToken(force = true)) throw e
         openReaderOnce(chapter)
     }
 
@@ -496,11 +520,11 @@ abstract class Aedex :
         private const val MAX_ATTEMPTS = 3
         private val HEX_32_REGEX = Regex("^[0-9a-f]{32}$")
         private val LECTOR_REGEX = Regex("""window\.\w+\s*=\s*(?:JSON\.parse\(atob\("([^"]+)"\)\)|(\{[^;]+\}))""")
-        private val PACKED_REF_REGEX = Regex(""""packedChapters"\s*:\s*"\$([^"]+)"""")
+        private val PACKED_VALUE_REGEX = Regex(""""packedChapters"\s*:\s*"([^"]+)"""")
         private const val FNV_OFFSET_BASIS = 0x811c9dc5.toInt()
         private const val FNV_PRIME = 0x01000193
         private const val FALLBACK_SEED = 0x9e3779b9.toInt()
     }
 }
 
-internal const val LOGIN_REQUIRED_MESSAGE = "Configura la Cookie de sesión (__Secure-next-auth.session-token) en los ajustes de Aedex"
+internal const val LOGIN_REQUIRED_MESSAGE = "Inicia sesión en Aedex mediante WebView (o configura la Cookie de sesión en los ajustes de Aedex)"
