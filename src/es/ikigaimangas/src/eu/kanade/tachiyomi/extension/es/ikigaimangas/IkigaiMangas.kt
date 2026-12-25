@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.source.model.FilterList
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.addCookie
+import keiyoushi.network.fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.network.rateLimit
@@ -50,14 +51,16 @@ abstract class IkigaiMangas : KeiSource() {
     override fun OkHttpClient.Builder.configureClient(): OkHttpClient.Builder = addCookie("is-adult-enabled" to "true")
         .addInterceptor { chain ->
             val request = chain.request()
-            if (request.url.host.endsWith("ikigaimangas.cloud") && request.header("Sec-Fetch-Dest") == null) {
-                chain.proceed(
-                    request.newBuilder()
-                        .header("Sec-Fetch-Dest", "image")
-                        .header("Sec-Fetch-Mode", "no-cors")
-                        .header("Sec-Fetch-Site", "cross-site")
-                        .build(),
-                )
+            val siteHost = baseUrl.toHttpUrl().host
+            // Suwayomi doesn't send Cache-Control: no-store on cover requests, so BrowserCallInterceptor
+            // skips Fetch.IMAGE; tagging external CDN GETs with Fetch.IMAGE lets BrowserHeadersInterceptor
+            // send full browser image headers (including Sec-Fetch-Dest: image) to avoid Cloudflare 403.
+            if (
+                request.method == "GET" &&
+                request.url.host != siteHost &&
+                !request.url.host.endsWith("ikigaimangas.com")
+            ) {
+                chain.proceed(request.newBuilder().fetch(Fetch.IMAGE).build())
             } else {
                 chain.proceed(request)
             }
@@ -143,8 +146,8 @@ abstract class IkigaiMangas : KeiSource() {
     private suspend fun fetchQuerySeriesList(): SeriesCatalogue {
         val home = client.get(baseUrl, Fetch.DOCUMENT).asJsoup()
         val coverBaseUrl = home.selectFirst("a.card img")!!.absUrl("src").toHttpUrl()
-        // The WebView skips the client's base url lookup
-        val url = getQfuncUrlFromWebView(home.location())
+        // Resolve Qwik's search qfunc directly from its JS chunks so text search works on headless hosts (Suwayomi) too
+        val url = extractQfuncUrl(home) ?: getQfuncUrlFromWebView(home.location())
         val qfunc = url.queryParameter("qfunc")!!
         val payload = """{"_entry":"1","_objs":["\u0002_#s_$qfunc",["0"]]}"""
         val body = payload.toRequestBody()
@@ -154,6 +157,42 @@ abstract class IkigaiMangas : KeiSource() {
             .build()
         val series = client.post(url, headers, Fetch.XHR, body).parseAs<QwikData>().parseAsList<QwikSeriesDto>()
         return SeriesCatalogue(series, coverBaseUrl)
+    }
+
+    private suspend fun extractQfuncUrl(home: Document): HttpUrl? {
+        val searchChunk = home.selectFirst("button[aria-label=Buscar][on:click]")
+            ?.attr("on:click")
+            ?.substringBefore('#')
+            ?.takeIf { it.endsWith(".js") }
+            ?: return null
+        val homeUrl = home.location().toHttpUrl()
+        val buildBase = homeUrl.resolve("/build/") ?: return null
+        val searchScript = client.get(buildBase.resolve(searchChunk)!!, Fetch.SCRIPT).body.string()
+        val callAlias = SEARCH_CALL_REGEX.find(searchScript)?.groupValues?.get(1) ?: return null
+        val (exportedName, serverChunk) = IMPORT_REGEX.findAll(searchScript).firstNotNullOfOrNull { match ->
+            val specifiers = match.groupValues[1].split(',')
+            val matched = specifiers.firstNotNullOfOrNull { spec ->
+                val parts = spec.trim().split(AS_REGEX)
+                val orig = parts.firstOrNull()?.trim()
+                val local = parts.lastOrNull()?.trim()
+                if (local == callAlias && !orig.isNullOrEmpty()) orig else null
+            }
+            matched?.let { it to match.groupValues[2] }
+        } ?: return null
+        val serverScript = client.get(buildBase.resolve(serverChunk)!!, Fetch.SCRIPT).body.string()
+        val localVar = EXPORT_REGEX.findAll(serverScript).firstNotNullOfOrNull { match ->
+            match.groupValues[1].split(',').firstNotNullOfOrNull { spec ->
+                val parts = spec.trim().split(AS_REGEX)
+                val local = parts.firstOrNull()?.trim()
+                val exp = parts.lastOrNull()?.trim()
+                if (exp == exportedName && !local.isNullOrEmpty()) local else null
+            }
+        } ?: return null
+        val qfunc = Regex("""\b${Regex.escape(localVar)}\s*=\s*[^,;]*?"s_([A-Za-z0-9_-]+)"""").find(serverScript)
+            ?.groupValues
+            ?.get(1)
+            ?: return null
+        return homeUrl.newBuilder().addQueryParameter("qfunc", qfunc).build()
     }
 
     private fun qwikDataParse(query: String, contentFilter: ContentFilter, catalogue: SeriesCatalogue, page: Int): MangasPage {
@@ -420,5 +459,9 @@ abstract class IkigaiMangas : KeiSource() {
         private const val LOCKED_PAGES_ERROR = "Abre la serie en WebView, entra al capítulo y pulsa Continuar"
         private val RATING_REGEX = Regex("""([\d,]+)/5 \((.+)\)""")
         private val DIACRITICS_REGEX = Regex("""\p{Mn}+""")
+        private val SEARCH_CALL_REGEX = Regex("""seriesListStatus\s*=\s*"loading"\s*,\s*await\s+([A-Za-z0-9_$]+)\s*\(""")
+        private val IMPORT_REGEX = Regex("""import\s*\{([^}]+)\}\s*from\s*["']\./([^"']+\.js)["']""")
+        private val EXPORT_REGEX = Regex("""export\s*\{([^}]+)\}""")
+        private val AS_REGEX = Regex("""\s+as\s+""")
     }
 }
