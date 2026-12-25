@@ -1,21 +1,22 @@
 package eu.kanade.tachiyomi.extension.en.kaliscansorg
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.attrOrNull
 import keiyoushi.utils.firstInstance
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.parseCount
 import keiyoushi.utils.textOrNull
 import keiyoushi.utils.toJsonElement
 import kotlinx.serialization.json.JsonElement
@@ -38,9 +39,9 @@ abstract class KaliScansOrg : KeiSource() {
     // Image host 403s requests with a Referer
     override fun Headers.Builder.configureHeaders(): Headers.Builder = removeAll("Referer")
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getMangaList(listingUrl("popular", page))
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getMangaList(listingUrl("popular", page))
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getMangaList(listingUrl("latest", page))
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getMangaList(listingUrl("latest", page))
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val genres = filters.firstInstanceOrNull<GenreFilter>()?.state?.filter { it.state }?.map { it.value }.orEmpty()
@@ -79,7 +80,7 @@ abstract class KaliScansOrg : KeiSource() {
             SManga.create().apply {
                 this.url = link.absUrl("href").toHttpUrl().pathSegments[1]
                 title = link.text()
-                thumbnail_url = element.selectFirst(".thumb img")?.attrOrNull("abs:data-src")
+                thumbnailUrl = element.selectFirst(".thumb img")?.attrOrNull("abs:data-src")
             }
         }
         val hasNextPage = document.selectFirst(".paginator a.active ~ a.btn") != null
@@ -90,14 +91,14 @@ abstract class KaliScansOrg : KeiSource() {
         if (url.host != baseUrl.toHttpUrl().host || url.pathSegments.getOrNull(0) != "series") return null
         val slug = url.pathSegments.getOrNull(1)?.takeIf(String::isNotEmpty) ?: return null
         val manga = SManga.create().apply { this.url = slug }
-        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga
+        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga()
     }
 
     override fun getMangaUrl(manga: SManga): String = "$baseUrl/series/${manga.url}"
 
     override fun getChapterUrl(chapter: SChapter): String = "$baseUrl/series/${chapter.url}"
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -105,9 +106,9 @@ abstract class KaliScansOrg : KeiSource() {
     ): SMangaUpdate {
         val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
         // Site dates are relative ("3 weeks ago"), so keep the date a chapter was first stored with
-        val knownDates = chapters.filter { it.date_upload > 0 }.associate { it.url to it.date_upload }
+        val knownDates = chapters.filter { it.dateUpload > 0 }.associate { it.url to it.dateUpload }
         val chapterList = parseChapterList(document, manga.url).onEach { chapter ->
-            knownDates[chapter.url]?.let { chapter.date_upload = it }
+            knownDates[chapter.url]?.let { chapter.dateUpload = it }
         }
         return SMangaUpdate(parseMangaDetails(document, manga), chapterList)
     }
@@ -115,39 +116,34 @@ abstract class KaliScansOrg : KeiSource() {
     private fun parseMangaDetails(document: Document, manga: SManga): SManga = manga.apply {
         val info = document.selectFirst(".book-info")!!
         title = info.selectFirst(".name h1")!!.text()
-        thumbnail_url = info.selectFirst("#cover img")?.attrOrNull("abs:data-src")
+        thumbnailUrl = info.selectFirst("#cover img")?.attrOrNull("abs:data-src")
         author = info.selectFirst(".meta p:has(strong:contains(Authors)) span")?.textOrNull()
-        genre = info.select(".meta p:has(strong:contains(Genres)) a")
+        genres = info.select(".meta p:has(strong:contains(Genres)) a")
             .takeIf { it.isNotEmpty() }
-            ?.joinToString { it.text().trimEnd(',', ' ') }
+            ?.map { it.text().trimEnd(',', ' ') }.orEmpty()
         status = when (info.selectFirst(".meta p:has(strong:contains(Status)) span")?.text()?.lowercase()) {
-            "ongoing", "publishing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "ongoing", "publishing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
+        rating = document.select("script[type=application/ld+json]")
+            .map { it.data().parseAs<LinkedData>() }
+            .firstOrNull { it.type == "AggregateRating" }
+            ?.let { SManga.Rating.of(it.ratingValue, max = it.bestRating ?: 5.0) }
+        altTitles = info.selectFirst(".name h2")?.text()?.split(";")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() && !it.equals(title, ignoreCase = true) }
+            .orEmpty()
+        stats = SManga.Stats(views = info.selectFirst(".meta p:has(strong:contains(Views)) span")?.textOrNull()?.parseCount())
         description = buildString {
-            val facts = buildList {
-                document.select("script[type=application/ld+json]")
-                    .map { it.data().parseAs<LinkedData>() }
-                    .firstOrNull { it.type == "AggregateRating" }
-                    ?.ratingValue
-                    ?.let { add("**Rating:** $it") }
-                info.selectFirst(".meta p:has(strong:contains(Views)) span")?.textOrNull()?.let { add("**Views:** $it") }
-            }
-            if (facts.isNotEmpty()) append(facts.joinToString(" · "), "\n\n")
             document.selectFirst(".summary .content")?.let { content ->
                 content.select("br").forEach { it.replaceWith(TextNode("\n")) }
                 val synopsis = content.wholeText().lines().joinToString("\n") { it.trim() }
                     .replace(MULTIPLE_NEWLINES_REGEX, "\n\n")
                     .trim()
-                if (synopsis.isNotEmpty()) append(synopsis, "\n\n")
+                append(synopsis)
             }
-            info.selectFirst(".name h2")?.text()?.split(";")
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() && !it.equals(title, ignoreCase = true) }
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { append("**Alternative titles:** ", it.joinToString(" · ")) }
         }.trim().ifEmpty { null }
     }
 
@@ -156,7 +152,7 @@ abstract class KaliScansOrg : KeiSource() {
             SChapter.create().apply {
                 url = "$mangaSlug/${element.absUrl("href").toHttpUrl().pathSegments[2]}"
                 name = element.selectFirst(".chapter-title")!!.text()
-                date_upload = parseRelativeDate(element.selectFirst(".chapter-update")?.text())
+                dateUpload = parseRelativeDate(element.selectFirst(".chapter-update")?.text())
             }
         }
         // The site repeats some rows; same order as its reader, by the number in the url ("41-7" = 41.7)

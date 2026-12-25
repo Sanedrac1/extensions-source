@@ -1,14 +1,14 @@
 package eu.kanade.tachiyomi.extension.en.nuviatoon
 
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.util.Locale
 import kotlin.time.Instant
 
 @Serializable
@@ -50,39 +50,26 @@ internal class ComicDto(
     fun toSManga() = SManga.create().apply {
         title = this@ComicDto.title
         url = slug
-        thumbnail_url = coverUrl ?: coverThumbUrl
+        thumbnailUrl = coverUrl ?: coverThumbUrl
         author = this@ComicDto.author
         artist = this@ComicDto.artist
-        description = buildString {
-            val avg = ratingAvg
-            if (ratingCount > 0 && avg != null) {
-                append("Rating: ")
-                append("%.1f".format(Locale.US, avg).removeSuffix(".0"))
-                append("/5 (")
-                append(ratingCount)
-                append(" ratings)\n\n")
-            }
-            this@ComicDto.description?.let { append(it) }
-            if (!altTitles.isNullOrEmpty()) {
-                if (isNotEmpty()) append("\n\n")
-                append("Associated Name(s):\n")
-                altTitles.forEach { append("- $it\n") }
-            }
-        }.trim().ifEmpty { null }
-        genre = (listOfNotNull(type?.lowercase()) + genres.orEmpty().map { it.name })
-            .joinToString { it.toTitleCase() }
-            .ifEmpty { null }
+        description = this@ComicDto.description?.trim()?.ifEmpty { null }
+        rating = if (ratingCount > 0) SManga.Rating.of(ratingAvg, max = 5, votes = ratingCount) else null
+        altTitles = this@ComicDto.altTitles.orEmpty()
+        genres = (listOfNotNull(type?.lowercase()) + this@ComicDto.genres.orEmpty().map { it.name })
+            .map { it.toTitleCase() }
+        originalLanguage = comicTypeLanguage(type)
         status = parseStatus(seriesStatus)
     }
 
     fun toSChapterList(hideLocked: Boolean) = chapters.orEmpty().filterNot { hideLocked && it.isLocked }.map { it.toSChapter(slug) }
 
     private fun parseStatus(status: String?) = when (status?.lowercase()) {
-        "ongoing" -> SManga.ONGOING
-        "completed" -> SManga.COMPLETED
-        "hiatus" -> SManga.ON_HIATUS
-        "dropped" -> SManga.CANCELLED
-        else -> SManga.UNKNOWN
+        "ongoing" -> SManga.Status.ONGOING
+        "completed" -> SManga.Status.COMPLETED
+        "hiatus" -> SManga.Status.ON_HIATUS
+        "dropped" -> SManga.Status.DROPPED
+        else -> SManga.Status.UNKNOWN
     }
 }
 
@@ -99,20 +86,21 @@ internal class GenreOptionDto(val slug: String, val name: String)
 internal class ChapterDto(
     private val id: String,
     private val title: String? = null,
-    private val number: Float? = null,
+    private val number: Double?,
     private val publishedAt: String? = null,
     private val priceCoins: Int = 0,
 ) {
     val isLocked get() = priceCoins > 0
 
     fun toSChapter(slug: String) = SChapter.create().apply {
-        val numberString = number?.toString()?.removeSuffix(".0") ?: ""
+        val numberString = this@ChapterDto.number?.toString()?.removeSuffix(".0") ?: ""
         val base = title?.takeIf { it.isNotBlank() } ?: "Chapter $numberString".trim()
-        name = if (isLocked) "🔒 $base" else base
+        name = base
+        contentAccess = if (isLocked) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
         url = "$slug/chapter/$numberString"
         memo = buildJsonObject { put("chapterId", id) }
-        chapter_number = number ?: -1f
-        date_upload = Instant.tryParse(publishedAt)
+        number = this@ChapterDto.number ?: Double.NaN
+        dateUpload = Instant.tryParse(publishedAt)
     }
 }
 

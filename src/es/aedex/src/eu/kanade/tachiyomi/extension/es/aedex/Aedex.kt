@@ -7,40 +7,53 @@ import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.multisrc.catharsis.Catharsis
 import eu.kanade.tachiyomi.multisrc.catharsis.ChapterDto
 import eu.kanade.tachiyomi.multisrc.catharsis.MangaDto
-import eu.kanade.tachiyomi.multisrc.catharsis.ReaderPassDto
+import eu.kanade.tachiyomi.multisrc.catharsis.READER_CHANGED
 import eu.kanade.tachiyomi.multisrc.catharsis.ReaderPassRequest
+import eu.kanade.tachiyomi.multisrc.catharsis.ReaderSigner
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
+import keiyoushi.utils.attrOrNull
+import keiyoushi.utils.extractNextJs
 import keiyoushi.utils.getPreferencesLazy
+import keiyoushi.utils.getString
+import keiyoushi.utils.getStringOrNull
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.toJsonRequestBody
 import keiyoushi.utils.tryParse
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.CacheControl
+import okhttp3.Cookie
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response
 import org.jsoup.nodes.Document
 import java.io.IOException
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 @Source
@@ -59,16 +72,16 @@ abstract class Aedex :
 
     override val mangaPath = "comic"
 
-    override fun mangaKey(manga: MangaDto) = manga.uuid?.takeIf { it.isNotBlank() } ?: manga.slug
+    override fun mangaKey(manga: MangaDto) = manga.slug
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         ensureAccessToken()
-        return super.getPopularManga(page)
+        return super.getPopularMangaList(page)
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         ensureAccessToken()
-        return super.getLatestUpdates(page)
+        return super.getLatestMangaList(page)
     }
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
@@ -91,119 +104,76 @@ abstract class Aedex :
         .addInterceptor(::bearerInterceptor)
         .addInterceptor(ImageInterceptor(::renewSession))
 
-    override fun getChapterUrl(chapter: SChapter) = "$baseUrl/$mangaPath/${chapter.url}"
+    // The site's pages open by uuid only. The API still lists series by slug, which stays the stored key: the uuid goes in memo
+    override fun getMangaUrl(manga: SManga) = "$baseUrl/$mangaPath/${manga.memo.getStringOrNull(MEMO_UUID) ?: manga.url}"
 
-    // fecha_publicacion has no offset; the site shows date_created
-    override fun chapterDate(chapter: ChapterDto) = Instant.tryParse(chapter.dateCreated)
+    override fun getChapterUrl(chapter: SChapter): String {
+        val series = chapter.memo.getStringOrNull(MEMO_UUID) ?: chapter.url.substringBeforeLast('/')
+        return "$baseUrl/$mangaPath/$series/${chapter.url.substringAfterLast('/')}"
+    }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val html = client.get("$baseUrl/$mangaPath/${manga.url}", Fetch.DOCUMENT).body.string()
-        val payload = extractNextPayload(html)
-        val infoJson = extractInfoJson(payload)
-            ?: throw IOException("No se encontró la información del manga en la página (${manga.url})")
-        val info = infoJson.parseAs<MangaDto>()
-        val key = mangaKey(info)
-        val packedChapters = extractPackedChapters(payload)
-            ?: throw IOException("No se encontró packedChapters en la página ($key)")
-        val decodedChapters = decodePackedChapters(packedChapters, info.id.toString(), key)
-            .parseAs<List<ChapterDto>>()
-            .filter { it.estado == null || it.estado == "publicado" }
-            .sortedWith(compareByDescending<ChapterDto> { it.temporada }.thenByDescending { it.numero })
-            .map { it.toSChapter(key, info.scanlator, chapterDate(it)) }
-        return SMangaUpdate(info.toSManga(key, baseUrl), decodedChapters)
-    }
-
-    private fun extractNextPayload(html: String): String {
-        val marker = "self.__next_f.push([1,"
-        val result = StringBuilder()
-        var pos = 0
-        while (true) {
-            val idx = html.indexOf(marker, pos)
-            if (idx == -1) break
-            var i = idx + marker.length
-            while (i < html.length && html[i].isWhitespace()) i++
-            if (i >= html.length || html[i] != '"') {
-                pos = i
-                continue
-            }
-            val start = i
-            i++
-            var escaped = false
-            while (i < html.length) {
-                val ch = html[i]
-                if (escaped) {
-                    escaped = false
-                } else if (ch == '\\') {
-                    escaped = true
-                } else if (ch == '"') {
-                    result.append(html.substring(start, i + 1).parseAs<String>())
-                    break
+        ensureAccessToken()
+        val uuid = manga.memo.getStringOrNull(MEMO_UUID) ?: seriesUuid(manga.url)
+        val update = super.getMangaUpdate(SManga(url = uuid, title = manga.title), chapters, fetchDetails, fetchChapters)
+        // An entry keeps the key it was stored under, its uuid when an older version opened it from a link
+        return SMangaUpdate(
+            manga = {
+                update.manga().apply {
+                    url = manga.url
+                    memo = uuidMemo(uuid)
                 }
-                i++
-            }
-            pos = i + 1
-        }
-        return result.toString()
-    }
-
-    private fun extractInfoJson(payload: String): String? {
-        val marker = "\"info\":{"
-        val start = payload.indexOf(marker)
-        if (start == -1) return null
-        val objStart = start + marker.length - 1
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for (i in objStart until payload.length) {
-            val ch = payload[i]
-            when {
-                escaped -> escaped = false
-                ch == '\\' && inString -> escaped = true
-                ch == '"' -> inString = !inString
-                !inString && ch == '{' -> depth++
-                !inString && ch == '}' -> {
-                    depth--
-                    if (depth == 0) return payload.substring(objStart, i + 1)
+            },
+            chapters = {
+                update.chapters().onEach {
+                    it.url = "${manga.url}/${it.url.substringAfterLast('/')}"
+                    it.memo = uuidMemo(uuid)
                 }
-            }
-        }
-        return null
+            },
+        )
     }
 
-    private fun extractPackedChapters(payload: String): String? {
-        val value = PACKED_VALUE_REGEX.find(payload)?.groupValues?.get(1) ?: return null
-        if (!value.startsWith("$")) return value
-        val ref = value.removePrefix("$")
-        val header = Regex("""(?:^|\n)${Regex.escape(ref)}:T([0-9a-f]+),""").find(payload) ?: return null
-        val length = header.groupValues[1].toInt(16)
-        val start = header.range.last + 1
-        if (start + length > payload.length) return null
-        return payload.substring(start, start + length)
+    // The site's own search finds a series by its slug, not by a uuid
+    private suspend fun seriesUuid(key: String): String {
+        val url = "$apiUrl/mangas".toHttpUrl().newBuilder().addQueryParameter("name", key).build()
+        return client.get(url, apiHeaders, Fetch.XHR).parseAs<SeriesListDto>().data.firstOrNull { it.slug == key }?.uuid ?: key
     }
 
-    private fun decodePackedChapters(packed: String, id: String, slug: String): String {
-        val raw = Base64.decode(packed, Base64.DEFAULT)
-        val seed = "$id~$slug"
-        var state = FNV_OFFSET_BASIS
-        for (ch in seed) {
-            state = (state xor ch.code) * FNV_PRIME
+    private fun uuidMemo(uuid: String) = buildJsonObject { put(MEMO_UUID, uuid) }
+
+    // The series page, as the site renders it, with its slug and its unpacked chapters where the theme reads them
+    override suspend fun seriesDetails(key: String): JsonElement {
+        val series = client.get("$baseUrl/$mangaPath/$key", Fetch.DOCUMENT).asJsoup()
+            .extractNextJs<SeriesPageDto> { it is JsonObject && (it["info"] as? JsonObject)?.getStringOrNull("slug") == key && it["packedChapters"] is JsonPrimitive }
+            ?: throw Exception("No se encontraron los capítulos de la serie; actualiza la extensión")
+        val chapters = unpackChapters(series.packedChapters, "${series.info.getString("id")}~$key")
+        return JsonObject(series.info + mapOf("slug" to series.info.getValue("friendly_slug"), "capitulos" to chapters))
+    }
+
+    // The site XORs the chapter list with a xorshift stream seeded by the FNV-1a hash of "<id>~<uuid>"
+    private fun unpackChapters(packed: String, seed: String): JsonArray {
+        val bytes = Base64.decode(packed, Base64.DEFAULT)
+        var state = FNV_OFFSET
+        for (char in seed) {
+            state = (state xor char.code) * FNV_PRIME
         }
-        if (state == 0) state = FALLBACK_SEED
-        val out = ByteArray(raw.size)
-        for (i in raw.indices) {
+        if (state == 0) state = XORSHIFT_FALLBACK_SEED
+        for (i in bytes.indices) {
             state = state xor (state shl 13)
             state = state xor (state ushr 17)
             state = state xor (state shl 5)
-            val mask = (state ushr 8) and 0xFF
-            out[i] = (raw[i].toInt() xor mask).toByte()
+            bytes[i] = (bytes[i].toInt() xor (state ushr 8)).toByte()
         }
-        return out.decodeToString()
+        return bytes.decodeToString().parseAs()
     }
+
+    // fecha_publicacion has no offset; the site shows date_created
+    override fun chapterDate(chapter: ChapterDto) = Instant.tryParse(chapter.dateCreated)
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         EditTextPreference(screen.context).apply {
@@ -340,33 +310,53 @@ abstract class Aedex :
     @Volatile
     private var signer: ReaderSigner? = null
 
-    // The reader pass is the site's `ax_rp` cookie, bound to the connection's IP
-    override fun storedReaderPass(): ReaderPassDto? = client.cookieJar.loadForRequest("$baseUrl/lector/".toHttpUrl())
-        .firstOrNull { it.name == PASS_COOKIE }
-        ?.let { ReaderPassDto(it.value, it.expiresAt) }
+    private val readerPassMutex = Mutex()
+    private var currentReaderPass: Cookie? = null
 
-    override suspend fun redeemReaderPass(capToken: String, sitekey: String, fetch: Fetch): ReaderPassDto {
-        val signer = signer ?: throw IOException("Reader keys not found")
-        val headers = headersBuilder().set(signer.buildName, signer.buildId).build()
+    // Reader pass from the site's Cap proof-of-work; null when the site refused the redeem
+    private suspend fun readerPass(fetch: Fetch, renew: Boolean): Cookie? = readerPassMutex.withLock {
+        if (!renew) {
+            (currentReaderPass ?: storedReaderPass())
+                ?.takeIf { Instant.fromEpochMilliseconds(it.expiresAt) > Clock.System.now() + 1.minutes }
+                ?.let { return@withLock it.also { currentReaderPass = it } }
+        }
+        val system = client.get("$apiUrl/system", apiHeaders, fetch).parseAs<SystemDto>()
+        val capUrl = system.capApiEndpoint.toHttpUrl()
+        val challenge = client.post(capUrl.resolve("challenge")!!, Fetch.XHR, RequestBody.EMPTY).parseAs<CapChallengeResponse>()
+        val redeemed = client.post(
+            capUrl.resolve("redeem")!!,
+            Fetch.XHR,
+            CapRedeemRequest(challenge.token, solveCap(challenge.token, challenge.challenge)).toJsonRequestBody(),
+        ).parseAs<CapRedeemResponse>()
+        val capToken = redeemed.token?.takeIf { redeemed.success }
+            ?: throw Exception("No se pudo verificar el lector; vuelve a intentarlo")
+        redeemReaderPass(capToken, system.capSitekey, fetch)?.also { currentReaderPass = it }
+    }
+
+    // The reader pass is the site's `ax_rp` cookie, bound to the connection's IP
+    private fun storedReaderPass(): Cookie? = client.cookieJar.loadForRequest("$baseUrl/lector/".toHttpUrl())
+        .firstOrNull { it.name == PASS_COOKIE }
+
+    // 409: the site rotated its reader keys, the chapter page has the new ones
+    private suspend fun redeemReaderPass(capToken: String, sitekey: String, fetch: Fetch): Cookie? {
+        val signer = signer ?: throw IOException(READER_CHANGED)
+        val passHeaders = headersBuilder().set(signer.buildName, signer.buildId).build()
         client.post(
             "$baseUrl/lector/pase",
-            headers,
+            passHeaders,
             fetch,
             ReaderPassRequest(capToken, sitekey).toJsonRequestBody(),
             ensureSuccess = false,
         ).use { response ->
-            if (response.code == 409) throw OutdatedReaderException()
+            if (response.code == 409) return null
             if (!response.isSuccessful) throw response.siteError(response.apiError()?.code)
         }
-        return storedReaderPass() ?: throw IOException("The site didn't hand out a reader pass")
+        return storedReaderPass() ?: throw IOException("El sitio no entregó el pase de lectura; vuelve a intentarlo en unos minutos")
     }
-
-    // 409: the site rotated its reader keys, the chapter page has the new ones
-    private class OutdatedReaderException : IOException("The site's reader changed, try again")
 
     private suspend fun requestFreeReader(chapter: SChapter, fetch: Fetch, freeReader: FreeReader): FreeReaderDto {
         ensureAccessToken()
-        val slug = chapter.url.substringBeforeLast('/')
+        val slug = chapter.memo.getString(MEMO_UUID)
         // The site sends the number as parseFloat does
         val number = chapter.url.substringAfterLast('/').let { it.toDoubleOrNull()?.toString()?.removeSuffix(".0") ?: it }
         val body = FreeReaderRequest(slug, number, "gratis").toJsonRequestBody()
@@ -376,15 +366,19 @@ abstract class Aedex :
             val retry = attempt < MAX_ATTEMPTS
             try {
                 val readerSigner = signer ?: loadSigner(chapter).also { signer = it }
-                readerPass(fetch, renewPass)
+                if (readerPass(fetch, renewPass) == null) {
+                    if (!retry) throw IOException("El lector del sitio cambió, vuelve a intentarlo")
+                    signer = null
+                    continue
+                }
                 val time = Clock.System.now().toEpochMilliseconds()
                 val (proofName, proof) = readerSigner.proof("c", "$slug/$number", time)
-                val headers = headersBuilder()
+                val readerHeaders = headersBuilder()
                     .set("X-Catharsis-Ws-Pub", freeReader.publicKey)
                     .set(readerSigner.buildName, readerSigner.buildId)
                     .set(proofName, proof)
                     .build()
-                client.post("$baseUrl/lector/capitulo", headers, fetch, body, ensureSuccess = false).use { response ->
+                client.post("$baseUrl/lector/capitulo", readerHeaders, fetch, body, ensureSuccess = false).use { response ->
                     when {
                         response.isSuccessful -> return response.parseAs<FreeReaderDto>()
                         response.code == 409 && retry -> signer = null
@@ -400,9 +394,6 @@ abstract class Aedex :
                         }
                     }
                 }
-            } catch (_: OutdatedReaderException) {
-                if (!retry) throw OutdatedReaderException()
-                signer = null
             } catch (e: IOException) {
                 // Suwayomi's CloudflareInterceptor intercepts HTTP 403 JSON responses (READER_PASS_REQUIRED / LOGIN_REQUIRED)
                 // on aedexnox.com and throws CloudflareBypassException before we can inspect the body.
@@ -415,7 +406,7 @@ abstract class Aedex :
                 }
             }
         }
-        throw IOException("Couldn't open the reader")
+        throw IOException(OPEN_FAILED)
     }
 
     private fun Throwable.isCloudflare403(): Boolean = generateSequence(this) { it.cause }
@@ -430,17 +421,24 @@ abstract class Aedex :
             el.attributes()
                 .filter { it.key.startsWith("data-") && HEX_32_REGEX.matches(it.value) }
                 .takeIf { it.size == 2 }
-        } ?: throw IOException("Reader keys not found")
+        } ?: throw IOException(READER_CHANGED)
         return ReaderSigner("ax", hexAttrs[0].value, hexAttrs[1].value)
     }
 
     private suspend fun openReaderOnce(chapter: SChapter): Document {
+        // Chapters stored by older versions, and renewed visits, only have the key
+        if (MEMO_UUID !in chapter.memo) chapter.memo = uuidMemo(seriesUuid(chapter.url.substringBeforeLast('/')))
         val fetch = Fetch.XHR.from("${getChapterUrl(chapter)}?modo=gratis")
         val freeReader = FreeReader()
         val free = requestFreeReader(chapter, fetch, freeReader)
         // WebSockets stay on OkHttp: Cronet can't upgrade a connection
         val wsHeaders = headersBuilder().set("Origin", baseUrl).build()
         val ready = freeReader.countdown(network.client, wsHeaders, free.wsUrl, free.wsTicket)
+        if (ready.type != "ready") {
+            val code = if (ready.type == "early_access") "EARLY_ACCESS" else ready.code
+            if (code == "LOGIN_REQUIRED") throw LoginRequiredException()
+            throw IOException(siteMessage(code) ?: ready.message ?: OPEN_FAILED)
+        }
         return client.post(
             ready.redirectUrl!!,
             Fetch.DOCUMENT.from(getChapterUrl(chapter)),
@@ -451,7 +449,10 @@ abstract class Aedex :
     private suspend fun openReader(chapter: SChapter): Document = try {
         openReaderOnce(chapter)
     } catch (e: LoginRequiredException) {
-        if (sessionCookieSnapshot() == null || !ensureAccessToken(force = true)) throw e
+        if (sessionCookieSnapshot() == null || !ensureAccessToken(force = true)) {
+            runCatching { loginRequired() }
+            throw e
+        }
         openReaderOnce(chapter)
     }
 
@@ -473,21 +474,26 @@ abstract class Aedex :
                     ?: match.groupValues[2]
                 runCatching { raw.parseAs<LectorDto>() }.getOrNull()
             }
-        } ?: throw IOException("Reader keys not found")
-        val seed = reader.select("meta[content]").firstNotNullOfOrNull { el ->
-            el.attr("content").takeIf { HEX_32_REGEX.matches(it) }
-        } ?: reader.select("[hidden]").firstNotNullOfOrNull { el ->
-            el.attributes().firstOrNull { it.key.startsWith("data-") && HEX_32_REGEX.matches(it.value) }?.value
-        } ?: reader.allElements.firstNotNullOfOrNull { el ->
-            el.attributes().firstOrNull { it.key.startsWith("data-") && it.key != "data-page" && HEX_32_REGEX.matches(it.value) }?.value
-        } ?: lector.seed?.takeIf { HEX_32_REGEX.matches(it) }
-            ?: throw IOException("Reader seed not found")
-        val handles = lector.pages?.takeIf { it.isNotEmpty() }
-            ?: reader.select("canvas.manga-page-canvas, canvas[data-page]").mapNotNull { canvas ->
-                canvas.attributes().firstOrNull { attr ->
-                    attr.key.startsWith("data-") && attr.key != "data-page" && attr.value.length > 16
-                }?.value
-            }.ifEmpty { throw IOException("Reader pages not found") }
+        } ?: throw IOException(READER_CHANGED)
+        val seed = reader.selectFirst("meta[name=reader-token]")?.attr("content")
+            ?: reader.getElementById("bv-frame")?.attr("data-seed")
+            ?: reader.select("meta[content]").firstNotNullOfOrNull { el ->
+                el.attr("content").takeIf { HEX_32_REGEX.matches(it) }
+            }
+            ?: reader.select("[hidden]").firstNotNullOfOrNull { el ->
+                el.attributes().firstOrNull { it.key.startsWith("data-") && HEX_32_REGEX.matches(it.value) }?.value
+            }
+            ?: lector.seed?.takeIf { HEX_32_REGEX.matches(it) }
+            ?: throw IOException(READER_CHANGED)
+        val handles = lector.pages.ifEmpty {
+            reader.select("canvas.manga-page-canvas, canvas[data-page]").mapNotNull { canvas ->
+                canvas.attrOrNull("data-cid")
+                    ?: canvas.attrOrNull("data-h")
+                    ?: canvas.attributes().firstOrNull { attr ->
+                        attr.key.startsWith("data-") && attr.key != "data-page" && attr.value.length > 16
+                    }?.value
+            }
+        }.ifEmpty { throw IOException("No se encontraron las páginas; abre el capítulo en WebView") }
         return ReaderSession(
             readerUrl = reader.location(),
             keys = VisitKeys(lector.token, seed, lector.liveKey, lector.now - Clock.System.now().toEpochMilliseconds()),
@@ -495,6 +501,7 @@ abstract class Aedex :
         )
     }
 
+    // LinkedHashMap instead of Android LruCache for Suwayomi compatibility
     private val sessions = object : LinkedHashMap<String, ReaderSession>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ReaderSession>?): Boolean = size > 10
     }
@@ -516,14 +523,15 @@ abstract class Aedex :
     companion object {
         private const val PREF_SESSION_COOKIE = "aedex_session_cookie"
         private const val DEFAULT_SESSION_COOKIE = "__Secure-next-auth.session-token"
+        private const val MEMO_UUID = "uuid"
         private const val PASS_COOKIE = "ax_rp"
+        private const val FNV_OFFSET = 0x811c9dc5.toInt()
+        private const val FNV_PRIME = 0x01000193
+        private const val XORSHIFT_FALLBACK_SEED = 0x9e3779b9.toInt()
         private const val MAX_ATTEMPTS = 3
+        internal const val OPEN_FAILED = "No se pudo abrir el lector; vuelve a intentarlo"
         private val HEX_32_REGEX = Regex("^[0-9a-f]{32}$")
         private val LECTOR_REGEX = Regex("""window\.\w+\s*=\s*(?:JSON\.parse\(atob\("([^"]+)"\)\)|(\{[^;]+\}))""")
-        private val PACKED_VALUE_REGEX = Regex(""""packedChapters"\s*:\s*"([^"]+)"""")
-        private const val FNV_OFFSET_BASIS = 0x811c9dc5.toInt()
-        private const val FNV_PRIME = 0x01000193
-        private const val FALLBACK_SEED = 0x9e3779b9.toInt()
     }
 }
 

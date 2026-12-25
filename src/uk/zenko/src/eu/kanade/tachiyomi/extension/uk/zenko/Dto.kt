@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.uk.zenko
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.Serializable
 
 // ============================= Utilities ==============================
@@ -10,13 +10,13 @@ private fun getSelectedLanguage(isEng: String, engName: String?, name: String): 
     else -> name
 }
 
-private fun String.toStatus(): Int {
+private fun String.toStatus(): SManga.Status {
     val status = this.lowercase()
     return when (status) {
-        "ongoing" -> SManga.ONGOING
-        "finished" -> SManga.COMPLETED
-        "paused" -> SManga.ON_HIATUS
-        else -> SManga.UNKNOWN
+        "ongoing" -> SManga.Status.ONGOING
+        "finished" -> SManga.Status.COMPLETED
+        "paused" -> SManga.Status.ON_HIATUS
+        else -> SManga.Status.UNKNOWN
     }
 }
 
@@ -45,7 +45,7 @@ class SearchDetailsResponse(
     fun toSManga(lang: String, imgUrl: String) = SManga.create().apply {
         url = "/titles/$id"
         title = getSelectedLanguage(lang, engName, name)
-        thumbnail_url = "$imgUrl/$coverImg"
+        thumbnailUrl = "$imgUrl/$coverImg"
     }
 }
 
@@ -70,24 +70,19 @@ class MangaDetailsResponse(
     fun toSManga(lang: String, imgUrl: String) = SManga.create().apply {
         url = "/titles/$id"
         title = getSelectedLanguage(lang, engName, name)
-        thumbnail_url = "$imgUrl/$coverImg"
-        description = buildString {
-            append(this@MangaDetailsResponse.description)
-            append("\n")
-            if (lang == "ua") {
-                append("\nАльтернативні назви:")
-                engName?.let { append(" $it,") }
-                originalName?.let { append(" $it") }
-            }
-            likesCount?.let { append("\nВподобайок: $it ") }
-            viewsCount?.let { append("\nПереглядів: $it ") }
-            bookmarksCount?.let { append("\nВ закладинках у: $it ") }
-        }
-        genre = buildList {
+        thumbnailUrl = "$imgUrl/$coverImg"
+        description = this@MangaDetailsResponse.description
+        altTitles = listOfNotNull(name, engName, originalName)
+        stats = SManga.Stats(
+            views = viewsCount?.toLong(),
+            likes = likesCount?.toLong(),
+            followers = bookmarksCount?.toLong(),
+        )
+        genres = buildList {
             ageLimit?.takeIf { it != 0 }?.let { add("$it+") }
-            genres?.map { it.name }?.let { addAll(it) }
+            this@MangaDetailsResponse.genres?.map { it.name }?.let { addAll(it) }
             tags?.map { it.name }?.let { addAll(it) }
-        }.joinToString()
+        }
         author = writers?.joinToString { it.name }
         artist = painters?.joinToString { it.name }
         status = this@MangaDetailsResponse.translationStatus.toStatus()
@@ -106,9 +101,9 @@ class ChapterResponseItem(
     fun toSChapter() = SChapter.create().apply {
         url = "/titles/$titleId/$id"
         name = StringProcessor.format(this@ChapterResponseItem.name)
-        date_upload = createdAt?.secToMs() ?: 0L
-        scanlator = publisher?.name
-        chapter_number = StringProcessor.number(this@ChapterResponseItem.name)
+        dateUpload = createdAt?.secToMs() ?: 0L
+        scanlators = listOfNotNull(publisher?.name)
+        number = StringProcessor.number(this@ChapterResponseItem.name)
     }
 }
 

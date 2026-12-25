@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.multisrc.moonlighttl
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
 import keiyoushi.lib.i18n.Intl
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -32,24 +32,22 @@ class SeriesDto(
 ) {
     val isNovel: Boolean get() = type == "novela"
 
-    fun toSManga(seriesPath: String): SManga = SManga.create().apply {
-        title = name
-        thumbnail_url = thumbnail
-        url = "$seriesPath/$slug"
-    }
+    fun toSManga(seriesPath: String): SManga = SManga(
+        url = "$seriesPath/$slug",
+        title = name,
+        thumbnailUrl = thumbnail,
+    )
 
-    fun toSMangaDetails(intl: Intl): SManga = SManga.create().apply {
-        title = name
-        thumbnail_url = thumbnail
-        description = synopsis
-        if (!alternativeName.isNullOrBlank()) {
-            if (!description.isNullOrBlank()) description += "\n\n"
-            description += "${intl["alternative_names"]}: $alternativeName"
-        }
-        genre = genders.joinToString { it.gender.name }
-        author = authors.joinToString { it.author.name }
-        artist = artists.joinToString { it.artist.name }
-    }
+    fun toSMangaDetails(): SManga = SManga(
+        url = "",
+        title = name,
+        thumbnailUrl = thumbnail,
+        description = synopsis,
+        altTitles = listOfNotNull(alternativeName),
+        genres = genders.map { it.gender.name },
+        author = authors.joinToString { it.author.name },
+        artist = artists.joinToString { it.artist.name },
+    )
 }
 
 @Serializable
@@ -86,11 +84,11 @@ class ChapterDto(
     @SerialName("created_at") private val date: String,
 ) {
     fun toSChapter(seriesPath: String, seriesSlug: String, intl: Intl): SChapter = SChapter.create().apply {
-        name = "${intl["chapter"]} ${number.toString().removeSuffix(".0")}"
+        name = "${intl["chapter"]} ${this@ChapterDto.number.toString().removeSuffix(".0")}"
         if (!this@ChapterDto.name.isNullOrBlank()) {
             name += " - ${this@ChapterDto.name}"
         }
-        date_upload = Instant.tryParse(date)
+        dateUpload = Instant.tryParse(date)
         url = "$seriesPath/$seriesSlug/$slug"
     }
 }

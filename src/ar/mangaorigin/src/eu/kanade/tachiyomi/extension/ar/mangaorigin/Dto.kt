@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.ar.mangaorigin
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.MarkdownDescription
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
@@ -46,8 +46,8 @@ class EntryDto(
     fun toSManga() = SManga.create().apply {
         url = path
         title = this@EntryDto.title.t.trim().removeSuffix(SERIES_SUFFIX).trim()
-        thumbnail_url = thumbnail?.url?.toOriginalSize()
-        genre = labels.filter { it != seriesLabel }.joinToString().ifEmpty { null }
+        thumbnailUrl = thumbnail?.url?.toOriginalSize()
+        genres = labels.filter { it != seriesLabel }
     }
 
     // "<full title> <Arabic title>. التصنيف: <genres>. القصة: <story>", then a link to the chapters
@@ -58,20 +58,18 @@ class EntryDto(
         val arabicStart = ARABIC_REGEX.find(names)?.range?.first ?: names.length
         val chaptersLink = document.selectFirst("a[href*=/search/label/]")?.text()
         val story = text.substringAfter(STORY_HEADING, "").let { story -> chaptersLink?.let(story::substringBefore) ?: story }
+        altTitles = listOf(names.take(arabicStart).trim(), names.drop(arabicStart).trim().trimEnd('.'))
+            .filter { it.isNotEmpty() && !it.equals(title, ignoreCase = true) }
         description = MarkdownDescription.Builder()
             .description(story.trim().ifEmpty { null })
-            .altTitles(
-                listOf(names.take(arabicStart).trim(), names.drop(arabicStart).trim().trimEnd('.'))
-                    .filter { it.isNotEmpty() && !it.equals(title, ignoreCase = true) },
-            )
             .build()
-        thumbnail_url = document.selectFirst("img")?.absUrl("src")?.toOriginalSize() ?: thumbnail_url
+        thumbnailUrl = document.selectFirst("img")?.absUrl("src")?.toOriginalSize() ?: thumbnailUrl
     }
 
     fun toSChapter() = SChapter.create().apply {
         url = path
         name = title.t.trim()
-        date_upload = Instant.tryParse(published.t)
+        dateUpload = Instant.tryParse(published.t)
     }
 }
 

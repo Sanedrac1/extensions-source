@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.ru.astramanga
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -48,7 +49,7 @@ class TitleDto(
     fun toSManga(mediaUrl: String): SManga = SManga.create().apply {
         url = slug
         title = name
-        thumbnail_url = coverUrl(mediaUrl)
+        thumbnailUrl = coverUrl(mediaUrl)
         memo = buildJsonObject {
             put("id", id)
         }
@@ -57,21 +58,17 @@ class TitleDto(
     fun toSMangaDetails(mediaUrl: String): SManga = SManga.create().apply {
         url = slug
         title = name
-        thumbnail_url = coverUrl(mediaUrl)
+        thumbnailUrl = coverUrl(mediaUrl)
         author = publishingHouse?.name ?: publishers?.firstOrNull()?.name
-        description = buildString {
-            secondaryName?.takeIf { it.isNotBlank() }?.let { appendLine("Альт. название: $it") }
-            alternativeNames?.takeIf { it.isNotEmpty() }
-                ?.let { appendLine("Другие названия: ${it.joinToString()}") }
-            year?.let { appendLine("Год выпуска: $it") }
-            if (isNotEmpty()) appendLine()
-            append(this@TitleDto.description?.trim().orEmpty())
-        }.trim()
-        genre = buildList {
+        description = this@TitleDto.description
+        altTitles = listOfNotNull(secondaryName) + alternativeNames.orEmpty()
+        extraInfo = listOf(SManga.ExtraInfo("Год выпуска", year?.toString()))
+        genres = buildList {
             type?.let { add(typeName(it)) }
-            genres?.mapNotNull { it.name }?.let { addAll(it) }
+            this@TitleDto.genres?.mapNotNull { it.name }?.let { addAll(it) }
             tags?.mapNotNull { it.name }?.let { addAll(it) }
-        }.filter { it.isNotBlank() }.distinct().joinToString()
+        }.filter { it.isNotBlank() }.distinct()
+        originalLanguage = comicTypeLanguage(type)
         status = parseStatus(this@TitleDto.status)
         memo = buildJsonObject {
             put("id", id)
@@ -112,7 +109,7 @@ class ChaptersData(
 @Serializable
 class ChapterDto(
     private val id: Long,
-    private val number: Float = 0f,
+    private val number: Double = 0.0,
     @SerialName("volume_number") private val volumeNumber: Int? = null,
     private val name: String? = null,
     @SerialName("published_at") private val publishedAt: String? = null,
@@ -126,9 +123,10 @@ class ChapterDto(
             append("Глава ${numberStr()}")
             this@ChapterDto.name?.takeIf { it.isNotBlank() && !chapterCheck.matches(it) }?.let { append(" — $it") }
         }
-        chapter_number = number
-        date_upload = Instant.tryParse(publishedAt)
-        translator?.takeIf(String::isNotBlank)?.let { scanlator = translator }
+        volume = volumeNumber
+        number = this@ChapterDto.number
+        dateUpload = Instant.tryParse(publishedAt)
+        translator?.takeIf(String::isNotBlank)?.let { scanlators = listOf(it) }
     }
     companion object {
         private val chapterCheck = """^Глава [\d.]+$""".toRegex()
@@ -146,12 +144,12 @@ class PageDto(
     @SerialName("image_url") val imageUrl: String,
 )
 
-private fun parseStatus(status: String?): Int = when (status) {
-    "ongoing" -> SManga.ONGOING
-    "completed" -> SManga.COMPLETED
-    "paused" -> SManga.ON_HIATUS
-    "frozen", "discontinued" -> SManga.CANCELLED
-    else -> SManga.UNKNOWN
+private fun parseStatus(status: String?): SManga.Status = when (status) {
+    "ongoing" -> SManga.Status.ONGOING
+    "completed" -> SManga.Status.COMPLETED
+    "paused" -> SManga.Status.ON_HIATUS
+    "frozen", "discontinued" -> SManga.Status.CANCELLED
+    else -> SManga.Status.UNKNOWN
 }
 
 private fun typeName(type: String): String = when (type) {

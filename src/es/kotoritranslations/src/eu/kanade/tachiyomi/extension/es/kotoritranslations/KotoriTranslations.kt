@@ -2,16 +2,16 @@ package eu.kanade.tachiyomi.extension.es.kotoritranslations
 
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
 import kotlinx.serialization.json.JsonElement
@@ -37,7 +37,7 @@ abstract class KotoriTranslations : KeiSource() {
         }.getOrDefault(0L)
     }
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val series = client.get("$baseUrl/api/series", Fetch.XHR).parseAs<List<SeriesDto>>()
             .filter { it.publicado }
             .sortedByDescending { it.vistas }
@@ -45,7 +45,7 @@ abstract class KotoriTranslations : KeiSource() {
         return MangasPage(series, false)
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val series = client.get("$baseUrl/api/series", Fetch.XHR).parseAs<List<SeriesDto>>()
             .filter { it.publicado }
             .sortedByDescending { parseDate(it.fechaCreacion) }
@@ -107,7 +107,7 @@ abstract class KotoriTranslations : KeiSource() {
         }
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -121,15 +121,15 @@ abstract class KotoriTranslations : KeiSource() {
             SManga.create().apply {
                 title = serie.titulo
                 url = "/serie/${serie.id}"
-                thumbnail_url = serie.portada
+                thumbnailUrl = serie.portada
                 description = serie.sinopsis?.takeIf { it.isNotBlank() }
                 author = serie.uploader
                 artist = serie.uploader
-                genre = serie.generos.joinToString(", ")
+                genres = serie.generos
                 status = when (serie.estado) {
-                    "EN_CURSO" -> SManga.ONGOING
-                    "FINALIZADO" -> SManga.COMPLETED
-                    else -> SManga.UNKNOWN
+                    "EN_CURSO" -> SManga.Status.ONGOING
+                    "FINALIZADO" -> SManga.Status.COMPLETED
+                    else -> SManga.Status.UNKNOWN
                 }
             }
         } else {
@@ -147,8 +147,8 @@ abstract class KotoriTranslations : KeiSource() {
                         }
                     }
                     url = "/lector/${ch.id}"
-                    chapter_number = ch.numero.toFloat()
-                    date_upload = parseDate(ch.fechaPublicacion)
+                    number = ch.numero
+                    dateUpload = parseDate(ch.fechaPublicacion)
                 }
             }.reversed()
         } else {

@@ -1,20 +1,19 @@
 package eu.kanade.tachiyomi.extension.es.lectorxd
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
-import keiyoushi.utils.ratingStars
 import keiyoushi.utils.toJsonElement
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -28,7 +27,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import java.math.RoundingMode
 import kotlin.time.Duration.Companion.seconds
 
 @Source
@@ -220,7 +218,7 @@ abstract class LectorXd : KeiSource() {
     // POPULARES
     // ========================================================================
 
-    override suspend fun getPopularManga(
+    override suspend fun getPopularMangaList(
         page: Int,
     ): MangasPage {
         val url = catalogUrl(
@@ -242,7 +240,7 @@ abstract class LectorXd : KeiSource() {
     // ÚLTIMAS ACTUALIZACIONES
     // ========================================================================
 
-    override suspend fun getLatestUpdates(
+    override suspend fun getLatestMangaList(
         page: Int,
     ): MangasPage {
         val url = catalogUrl(
@@ -311,7 +309,7 @@ abstract class LectorXd : KeiSource() {
                     SManga.create().apply {
                         this.title = it
                         this.url = url
-                        thumbnail_url = card
+                        thumbnailUrl = card
                             .selectFirst(
                                 "img[src], img[data-src], img[data-lazy-src]",
                             )
@@ -357,7 +355,7 @@ abstract class LectorXd : KeiSource() {
     // DETALLES Y CAPÍTULOS
     // ========================================================================
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -429,35 +427,14 @@ abstract class LectorXd : KeiSource() {
             ?.trim()
             .orEmpty()
 
-        val description = buildString {
-            if (communityRating.isNotBlank()) {
-                append(formatCommunityRating(communityRating))
-            }
-
-            if (synopsis.isNotBlank()) {
-                if (isNotEmpty()) {
-                    append("\n\n")
-                }
-
-                append(synopsis)
-            }
-
-            if (alternativeTitles.isNotBlank()) {
-                if (isNotEmpty()) {
-                    append("\n\n")
-                }
-
-                append("Títulos alternativos: ")
-                append(alternativeTitles)
-            }
-        }
-
         return SManga.create().apply {
             this.title = title
             this.url = original.url
-            thumbnail_url = cover?.imageUrl() ?: original.thumbnail_url
-            this.description = description.ifBlank { original.description }
-            genre = parseGenres(document).ifBlank { original.genre }
+            thumbnailUrl = cover?.imageUrl() ?: original.thumbnailUrl
+            this.description = synopsis.ifBlank { null }
+            altTitles = listOf(alternativeTitles)
+            rating = communityRating.toDoubleOrNull()?.takeIf { it in 0.0..5.0 }?.let { SManga.Rating.of(it, max = 5) }
+            genres = parseGenres(document).ifEmpty { original.genres }
             status = parseStatus(document)
         }
     }
@@ -510,7 +487,7 @@ abstract class LectorXd : KeiSource() {
 
     private fun parseGenres(
         document: Document,
-    ): String = document
+    ): List<String> = document
         .select(
             """a[href^="/catalogo?tags="]""",
         )
@@ -528,7 +505,6 @@ abstract class LectorXd : KeiSource() {
             }
         }
         .distinct()
-        .joinToString()
 
     private suspend fun fetchCommunityRating(
         document: Document,
@@ -555,32 +531,9 @@ abstract class LectorXd : KeiSource() {
         }
     }
 
-    private fun formatCommunityRating(
-        communityRating: String,
-    ): String {
-        val rating = communityRating
-            .toBigDecimalOrNull()
-            ?: return ""
-
-        if (rating.signum() < 0 || rating > 5.toBigDecimal()) {
-            return ""
-        }
-
-        val ratingText = rating
-            .setScale(1, RoundingMode.DOWN)
-            .toPlainString()
-
-        return buildString {
-            append(ratingStars(rating.toDouble(), max = 5))
-            append(" ")
-            append(ratingText)
-            append("/5.0")
-        }
-    }
-
     private fun parseStatus(
         document: Document,
-    ): Int {
+    ): SManga.Status {
         val text = document
             .selectFirst("h1")
             ?.parent()
@@ -591,16 +544,16 @@ abstract class LectorXd : KeiSource() {
 
         return when {
             "completado" in text -> {
-                SManga.COMPLETED
+                SManga.Status.COMPLETED
             }
 
             "en emisión" in text ||
                 "en emision" in text -> {
-                SManga.ONGOING
+                SManga.Status.ONGOING
             }
 
             else -> {
-                SManga.UNKNOWN
+                SManga.Status.UNKNOWN
             }
         }
     }

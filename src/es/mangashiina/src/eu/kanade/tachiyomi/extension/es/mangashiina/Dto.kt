@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.es.mangashiina
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -26,7 +26,7 @@ class MangaDto(
     fun toSManga() = SManga.create().apply {
         url = id.toString()
         title = titulo
-        thumbnail_url = portada
+        thumbnailUrl = portada
     }
 }
 
@@ -43,17 +43,16 @@ class DetailsDto(
     fun toSManga(mangaUrl: String) = SManga.create().apply {
         url = mangaUrl
         title = titulo
-        thumbnail_url = portada
-        genre = (listOfNotNull(tipo) + genres).distinct().joinToString().ifEmpty { null }
+        thumbnailUrl = portada
+        genres = (listOfNotNull(tipo) + this@DetailsDto.genres).distinct()
         // The site repeats the title as the first line of the synopsis
-        val synopsis = descripcion?.replace("\r\n", "\n")?.removePrefix(titulo)?.trim()?.ifEmpty { null }
-        val originalTitle = tituloOriginal?.takeIf(String::isNotBlank)?.let { "Título original: $it" }
-        description = listOfNotNull(synopsis, originalTitle).joinToString("\n\n").ifEmpty { null }
+        description = descripcion?.replace("\r\n", "\n")?.removePrefix(titulo)?.trim()
+        altTitles = listOfNotNull(tituloOriginal)
         status = when (this@DetailsDto.status?.lowercase()) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
     }
 }
@@ -66,16 +65,17 @@ class ChaptersDto(
 @Serializable
 class ChapterDto(
     private val id: Int,
-    @SerialName("chapter_number") private val chapterNumber: Float,
+    @SerialName("chapter_number") private val chapterNumber: Double,
     private val title: String,
     @SerialName("created_at") private val createdAt: String?,
     @SerialName("is_paid") private val isPaid: Boolean,
 ) {
     fun toSChapter() = SChapter.create().apply {
         url = id.toString()
-        name = if (isPaid) "🔒 $title" else title
-        chapter_number = chapterNumber
-        date_upload = Instant.tryParse(createdAt)
+        name = title
+        number = this@ChapterDto.chapterNumber
+        contentAccess = if (isPaid) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
+        dateUpload = Instant.tryParse(createdAt)
     }
 }
 

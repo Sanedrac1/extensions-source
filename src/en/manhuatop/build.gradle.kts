@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "ManhuaTop"
-    versionCode = 59
+    versionCode = 62
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     source {
         lang = "en"

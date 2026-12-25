@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.en.inkr
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -89,23 +90,22 @@ class TitleDto(
     fun toSManga(
         thumbnailUrl: String?,
         authors: String?,
-        genres: String?,
+        genres: List<String>,
     ) = SManga.create().apply {
         url = oid
         title = name
-        thumbnail_url = thumbnailUrl
+        this.thumbnailUrl = thumbnailUrl
         author = authors
         artist = authors
         description = summary.joinToString("\n").takeIf { it.isNotEmpty() }
-        genre = listOfNotNull(
-            styleOrigin?.replace('-', ' ')?.replaceFirstChar { it.uppercase() },
-            genres,
-        ).filter { it.isNotBlank() }.joinToString()
+        this.genres = (listOfNotNull(styleOrigin?.replace('-', ' ')?.replaceFirstChar { it.uppercase() }) + genres)
+            .filter { it.isNotBlank() }
+        originalLanguage = comicTypeLanguage(styleOrigin)
         status = when (releaseStatus?.lowercase()) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
     }
 }
@@ -127,7 +127,7 @@ class NamedDto(
 class ChapterDto(
     val oid: String,
     val name: String = "",
-    val order: Float = 0f,
+    val order: Double = 0.0,
     val firstPublishedDate: String? = null,
     val publishedDate: String? = null,
     val revenueType: String? = null,
@@ -148,14 +148,14 @@ class ChapterDto(
         return type == "subscription-only" || type == "mixed"
     }
 
-    fun toSChapter(titleOid: String, showPaidMarker: Boolean, isSubscriber: Boolean = false): SChapter {
+    fun toSChapter(titleOid: String, isSubscriber: Boolean = false): SChapter {
         val accessible = isAccessible(isSubscriber)
-        val chapterName = if (!accessible && showPaidMarker) "🔒 $name" else name
         return SChapter.create().apply {
             url = oid
-            name = chapterName
-            chapter_number = order
-            date_upload = Instant.tryParse(firstPublishedDate ?: publishedDate)
+            name = this@ChapterDto.name
+            number = order
+            if (!accessible) contentAccess = SChapter.ContentAccess.Locked
+            dateUpload = Instant.tryParse(firstPublishedDate ?: publishedDate)
             memo = buildJsonObject {
                 put(CHAPTER_FREE_MEMO, isFree)
                 put(CHAPTER_ACCESSIBLE_MEMO, accessible)

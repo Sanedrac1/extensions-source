@@ -5,17 +5,17 @@ import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
-import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.source.model.UpdateStrategy
 import keiyoushi.utils.array
 import keiyoushi.utils.getPreferences
 import keiyoushi.utils.int
@@ -96,7 +96,7 @@ abstract class SpyFakku :
 
     // ============================== Popular ==============================
 
-    override suspend fun getPopularManga(page: Int): MangasPage = client.get("$baseApiUrl/library?sort=released_at&page=$page", Fetch.XHR).toMangasPage()
+    override suspend fun getPopularMangaList(page: Int): MangasPage = client.get("$baseApiUrl/library?sort=released_at&page=$page", Fetch.XHR).toMangasPage()
 
     private fun Response.toMangasPage(): MangasPage {
         val library = parseAs<HentaiLib>()
@@ -108,18 +108,18 @@ abstract class SpyFakku :
 
     // ============================== Latest ===============================
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = client.get("$baseApiUrl/library?sort=created_at&page=$page", Fetch.XHR).toMangasPage()
+    override suspend fun getLatestMangaList(page: Int): MangasPage = client.get("$baseApiUrl/library?sort=created_at&page=$page", Fetch.XHR).toMangasPage()
 
     // ============================== Search ===============================
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         if (url.pathSegments.count(String::isNotBlank) < 2) return null
-        return fetchMangaUpdate(
+        return getMangaUpdate(
             SManga.create().apply { this.url = url.encodedPath },
             emptyList(),
             true,
             false,
-        ).manga
+        ).manga()
     }
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
@@ -158,7 +158,7 @@ abstract class SpyFakku :
 
     override val supportRelatedMangasBySearch = true
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -171,53 +171,51 @@ abstract class SpyFakku :
 
         val details = SManga.create().apply {
             title = if (showFullTitle) add.fullTitle else add.title
-            status = SManga.COMPLETED
+            status = SManga.Status.COMPLETED
             with(add) {
                 val groupedTags = tags?.groupBy { it.namespace }
                 url = mangaUrl
                 author = (groupedTags?.get("circle") ?: groupedTags?.get("artist"))?.joinToString { it.name }
                 artist = groupedTags?.get("artist")?.joinToString { it.name }
-                thumbnail_url = "$baseImageUrl/$hash/$thumbnail?type=cover"
-                genre = groupedTags?.get("tag")?.joinToString { it.name }
+                thumbnailUrl = "$baseImageUrl/$hash/$thumbnail?type=cover"
+                genres = groupedTags?.get("tag")?.map { it.name }.orEmpty()
 
-                this@apply.description = buildString {
-                    description?.let { append(it, "\n\n") }
-
-                    groupedTags?.get("circle")?.ifEmpty { null }?.joinToString { it.name }?.let { append("Circles: ", it, "\n") }
-                    groupedTags?.get("publisher")?.ifEmpty { null }?.joinToString { it.name }?.let { append("Publishers: ", it, "\n") }
-                    groupedTags?.get("magazine")?.ifEmpty { null }?.joinToString { it.name }?.let { append("Magazines: ", it, "\n") }
-                    groupedTags?.get("event")?.ifEmpty { null }?.joinToString { it.name }?.let { append("Events: ", it, "\n\n") }
-                    groupedTags?.get("parody")?.ifEmpty { null }?.joinToString { it.name }?.let { append("Parodies: ", it, "\n") }
-
-                    append("Pages: ", pages, "\n\n")
-
-                    releasedAtFormat.tryParseDateTime(releasedAt?.take(19)).takeIf { it != 0L }?.let { date ->
-                        append("Released: ", dateReformat.format(Instant.ofEpochMilli(date)), "\n")
-                    }
-
-                    createdAtFormat.tryParseDateTime(createdAt).takeIf { it != 0L }?.let { date ->
-                        append("Added: ", dateReformat.format(Instant.ofEpochMilli(date)), "\n")
-                    }
-
-                    append(
-                        "Size: ",
+                this@apply.description = description
+                fun names(namespace: String) = groupedTags?.get(namespace)?.map { it.name }.orEmpty()
+                this@apply.extraInfo = listOf(
+                    SManga.ExtraInfo("Circles", names("circle")),
+                    SManga.ExtraInfo("Publishers", names("publisher")),
+                    SManga.ExtraInfo("Magazines", names("magazine")),
+                    SManga.ExtraInfo("Events", names("event")),
+                    SManga.ExtraInfo("Parodies", names("parody")),
+                    SManga.ExtraInfo("Pages", pages.toString()),
+                    SManga.ExtraInfo(
+                        "Released",
+                        releasedAtFormat.tryParseDateTime(releasedAt?.take(19)).takeIf { it != 0L }?.let { dateReformat.format(Instant.ofEpochMilli(it)) },
+                    ),
+                    SManga.ExtraInfo(
+                        "Added",
+                        createdAtFormat.tryParseDateTime(createdAt).takeIf { it != 0L }?.let { dateReformat.format(Instant.ofEpochMilli(it)) },
+                    ),
+                    SManga.ExtraInfo(
+                        "Size",
                         when {
                             size >= 300 * 1000 * 1000 -> "${"%.2f".format(size / (1000.0 * 1000.0 * 1000.0))} GB"
                             size >= 100 * 1000 -> "${"%.2f".format(size / (1000.0 * 1000.0))} MB"
                             size >= 1000 -> "${"%.2f".format(size / (1000.0))} kB"
                             else -> "$size B"
                         },
-                    )
-                }
+                    ),
+                )
             }
-            update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
+            updateStrategy = UpdateStrategy.ONLY_FETCH_ONCE
         }
 
         val chapterList = listOf(
             SChapter.create().apply {
                 name = "Chapter"
                 url = mangaUrl
-                date_upload = releasedAtFormat.tryParseDateTime(add.releasedAt?.take(19))
+                dateUpload = releasedAtFormat.tryParseDateTime(add.releasedAt?.take(19))
             },
         )
 
@@ -346,9 +344,9 @@ abstract class SpyFakku :
         url = "/g/$id?$pages&hash=$hash"
         author = tags?.filter { it.namespace == "circle" }?.joinToString { it.name }
         artist = tags?.filter { it.namespace == "artist" }?.joinToString { it.name }
-        genre = tags?.filter { it.namespace == "tag" }?.joinToString { it.name }
-        thumbnail_url = "$baseImageUrl/$hash/$thumbnail?type=cover"
-        status = SManga.COMPLETED
+        genres = tags?.filter { it.namespace == "tag" }?.map { it.name }.orEmpty()
+        thumbnailUrl = "$baseImageUrl/$hash/$thumbnail?type=cover"
+        status = SManga.Status.COMPLETED
     }
 
     private fun generateSeed(): String {

@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.en.nexcomic
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -42,23 +43,21 @@ class SeriesDto(
     fun toSManga(baseUrl: String) = SManga.create().apply {
         url = slug
         title = this@SeriesDto.title
-        thumbnail_url = avatar?.let { baseUrl + it.url }
+        thumbnailUrl = avatar?.let { baseUrl + it.url }
         author = authors.joinToString().ifEmpty { null }
         artist = artists.joinToString().ifEmpty { null }
-        genre = (listOfNotNull(type) + genres + tags).distinct().joinToString()
+        genres = (listOfNotNull(type) + this@SeriesDto.genres + tags).distinct()
+        originalLanguage = comicTypeLanguage(type)
         status = when (this@SeriesDto.status?.lowercase()) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "cancelled", "dropped" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "cancelled" -> SManga.Status.CANCELLED
+            "dropped" -> SManga.Status.DROPPED
+            else -> SManga.Status.UNKNOWN
         }
-        description = buildString {
-            this@SeriesDto.description?.let { append(it) }
-            alternativeTitles.filter { it != title }.takeIf { it.isNotEmpty() }?.let {
-                append("\n\nAlternative Titles:\n", it.joinToString("\n"))
-            }
-        }.trim()
+        description = this@SeriesDto.description?.trim()
+        altTitles = alternativeTitles
     }
 }
 
@@ -71,7 +70,7 @@ class AssetDto(
 class ChapterDto(
     private val id: String,
     val seriesSlug: String,
-    private val chapterNumber: Float,
+    private val chapterNumber: Double,
     private val title: String? = null,
     val locked: Boolean = false,
     private val publishedAt: Long? = null,
@@ -79,11 +78,11 @@ class ChapterDto(
     fun toSChapter() = SChapter.create().apply {
         url = "$seriesSlug/${id.substringAfter(':')}"
         name = buildString {
-            append("Chapter ", chapterNumber.toString().removeSuffix(".0"))
+            append("Chapter ", this@ChapterDto.chapterNumber.toString().removeSuffix(".0"))
             title?.takeIf { it.isNotBlank() }?.let { append(" - ", it) }
         }
-        chapter_number = chapterNumber
-        date_upload = publishedAt ?: 0L
+        number = this@ChapterDto.chapterNumber
+        dateUpload = publishedAt ?: 0L
     }
 }
 

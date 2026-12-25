@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.en.emaqi
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -102,7 +102,7 @@ class Comic(
     fun toSManga() = SManga.create().apply {
         url = comicId
         title = this@Comic.title
-        thumbnail_url = cover?.url
+        thumbnailUrl = cover?.url
         memo = buildJsonObject {
             put("slug", slug)
         }
@@ -146,19 +146,14 @@ class ComicDetails(
     fun toSManga() = SManga.create().apply {
         title = this@ComicDetails.title
         author = creators?.joinToString()
-        description = buildString {
-            synopsis?.let { append(it) }
-            publisher?.takeIf { it.isNotEmpty() }?.let {
-                append("\n\nPublisher: $it")
-            }
-
-            if (rating != null) {
-                append("\n\nAge limit: $rating+")
-            }
-        }
-        genre = genres?.joinToString { it.name }
-        status = if (completed == true) SManga.COMPLETED else SManga.ONGOING
-        thumbnail_url = cover?.url
+        description = synopsis
+        extraInfo = listOf(
+            SManga.ExtraInfo("Publisher", publisher),
+            SManga.ExtraInfo("Age limit", this@ComicDetails.rating?.let { "$it+" }),
+        )
+        genres = this@ComicDetails.genres?.map { it.name }.orEmpty()
+        status = if (completed == true) SManga.Status.COMPLETED else SManga.Status.ONGOING
+        thumbnailUrl = cover?.url
         memo = buildJsonObject {
             put("slug", slug)
         }
@@ -183,11 +178,11 @@ class Chapter(
         get() = purchased == false && free == false
 
     fun toSChapter(comicSlug: String) = SChapter.create().apply {
-        val lock = if (isLocked) "🔒 " else ""
-        url = chapterNumber.toString()
-        name = lock + this@Chapter.name
-        date_upload = Instant.tryParse(releasesAt)
-        chapter_number = chapterNumber.toFloat()
+        url = this@Chapter.chapterNumber.toString()
+        name = this@Chapter.name
+        dateUpload = Instant.tryParse(releasesAt)
+        number = this@Chapter.chapterNumber.toDouble()
+        contentAccess = if (isLocked) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
         memo = buildJsonObject {
             put("type", "chapter")
             put("comicId", comicId)
@@ -215,12 +210,13 @@ class Volume(
         get() = isLocked && trialPage != null && trialPage > 0
 
     fun toSChapter(comicSlug: String) = SChapter.create().apply {
-        val lock = if (isLocked) "🔒 " else ""
         val preview = if (isPreview) "(Preview) " else ""
         url = eisbn ?: volumeNumber.toString()
-        name = lock + preview + this@Volume.name.ifEmpty { "Oneshot" }
-        date_upload = Instant.tryParse(releasesAt)
-        chapter_number = volumeNumber.toFloat()
+        name = preview + this@Volume.name.ifEmpty { "Oneshot" }
+        dateUpload = Instant.tryParse(releasesAt)
+        volume = volumeNumber
+        number = volumeNumber.toDouble()
+        contentAccess = if (isLocked) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
         memo = buildJsonObject {
             put("type", "volume")
             put("comicId", comicId)

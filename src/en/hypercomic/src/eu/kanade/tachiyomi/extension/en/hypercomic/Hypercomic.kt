@@ -1,16 +1,16 @@
 package eu.kanade.tachiyomi.extension.en.hypercomic
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.MarkdownDescription
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.booleanOrNull
@@ -36,12 +36,12 @@ abstract class Hypercomic : KeiSource() {
     private val ajaxHeaders: Headers
         get() = headers.newBuilder().set("X-Requested-With", "XMLHttpRequest").build()
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val document = client.get("$baseUrl/Webtoon/searchlist", Fetch.DOCUMENT).asJsoup()
         return MangasPage(document.select("ul.search_list > li > a").map(::listItem), false)
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = browse(page, ALL_DAYS)
+    override suspend fun getLatestMangaList(page: Int): MangasPage = browse(page, ALL_DAYS)
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         if (query.isBlank()) return browse(page, filters.firstInstance<DayFilter>().weekday)
@@ -66,17 +66,17 @@ abstract class Hypercomic : KeiSource() {
     private fun listItem(link: Element) = SManga.create().apply {
         setUrlWithoutDomain(link.absUrl("href"))
         title = link.selectFirst(".title")!!.text()
-        thumbnail_url = link.selectFirst("img")?.absUrl("src")
+        thumbnailUrl = link.selectFirst("img")?.absUrl("src")
     }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         if (url.pathSegments.getOrNull(0) != "Webtoon" || url.pathSegments.getOrNull(1) !in SERIES_PATHS) return null
         val id = url.pathSegments.getOrNull(2)?.toIntOrNull() ?: return null
         val manga = SManga.create().apply { this.url = "/Webtoon/episode/$id/1/" }
-        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga
+        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga()
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -94,9 +94,9 @@ abstract class Hypercomic : KeiSource() {
         url = manga.url
         title = document.selectFirst(".contents_wrap .text-xl")!!.text()
         author = document.selectFirst(".contents_wrap p.font-light")?.text()
-        genre = document.select(".contents_wrap a[href=#]").joinToString { it.text() }.ifEmpty { null }
+        genres = document.select(".contents_wrap a[href=#]").map { it.text() }
         // The series page shows a wide banner: the lists' portrait cover is kept when there is one.
-        thumbnail_url = manga.thumbnail_url ?: document.selectFirst(".contents_wrap img")?.absUrl("src")
+        thumbnailUrl = manga.thumbnailUrl ?: document.selectFirst(".contents_wrap img")?.absUrl("src")
         val info = document.selectFirst(".info_text")
         description = MarkdownDescription.Builder()
             .description(
@@ -105,8 +105,10 @@ abstract class Hypercomic : KeiSource() {
                     ?.filter { it.tagName() == "p" }
                     ?.joinToString("\n\n") { it.text() },
             )
-            .field("Publisher", info?.select("p")?.firstOrNull { it.selectFirst("strong")?.text() == "Publisher" }?.ownText())
             .build()
+        extraInfo = listOf(
+            SManga.ExtraInfo("Publisher", info?.select("p")?.firstOrNull { it.selectFirst("strong")?.text() == "Publisher" }?.ownText()),
+        )
     }
 
     private suspend fun fetchChapterList(id: String, firstPage: Document): List<SChapter> {
@@ -131,8 +133,11 @@ abstract class Hypercomic : KeiSource() {
         val locked = "webtoonpay" in onclick
         return SChapter.create().apply {
             url = "/Webtoon/episodeview/$seriesId/$episode/1/1/asc"
-            name = if (locked) "🔒 $title" else title
-            if (locked) memo = buildJsonObject { put("locked", true) }
+            name = title
+            if (locked) {
+                contentAccess = SChapter.ContentAccess.Locked
+                memo = buildJsonObject { put("locked", true) }
+            }
         }
     }
 

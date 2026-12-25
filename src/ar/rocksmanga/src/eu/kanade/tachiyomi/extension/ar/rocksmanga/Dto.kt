@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.ar.rocksmanga
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
@@ -33,21 +33,16 @@ class DetailsDto(val manga: MangaDto) {
             title = this@MangaDto.title
             author = authors.joinToString { it.name }.ifEmpty { null }
             artist = artists.joinToString { it.name }.ifEmpty { null }
-            description = buildString {
-                synopsis?.let { append(it) }
-                altTitles().takeIf { it.isNotEmpty() }?.let {
-                    if (isNotEmpty()) append("\n\n")
-                    append("أسماء أخرى:\n", it.joinToString("\n"))
-                }
-            }.ifEmpty { null }
-            genre = genres.joinToString { it.name }.ifEmpty { null }
-            thumbnail_url = coverUrl?.let { "$apiUrl$it" }
+            description = synopsis
+            altTitles = this@MangaDto.altTitles()
+            genres = this@MangaDto.genres.map { it.name }
+            thumbnailUrl = coverUrl?.let { "$apiUrl$it" }
             status = when (this@MangaDto.status) {
-                "RELEASING" -> SManga.ONGOING
-                "COMPLETED" -> SManga.COMPLETED
-                "CANCELED" -> SManga.CANCELLED
-                "ON_HOLD" -> SManga.ON_HIATUS
-                else -> SManga.UNKNOWN
+                "RELEASING" -> SManga.Status.ONGOING
+                "COMPLETED" -> SManga.Status.COMPLETED
+                "CANCELED" -> SManga.Status.CANCELLED
+                "ON_HOLD" -> SManga.Status.ON_HIATUS
+                else -> SManga.Status.UNKNOWN
             }
         }
 
@@ -75,10 +70,10 @@ class ChapterListDto(val mangaSlug: String, val chapters: List<ChapterDto>) {
         @SerialName("created_at") private val createdAt: String? = null,
     ) {
         fun toSChapter(slug: String) = SChapter.create().apply {
-            url = "/manga/$slug/chapter/$number"
-            name = "الفصل $number" + (title?.takeIf { it.isNotBlank() }?.let { " - $it" } ?: "")
-            chapter_number = number.toFloatOrNull() ?: -1f
-            date_upload = Instant.tryParse(createdAt)
+            url = "/manga/$slug/chapter/${this@ChapterDto.number}"
+            name = "الفصل ${this@ChapterDto.number}" + (title?.takeIf { it.isNotBlank() }?.let { " - $it" } ?: "")
+            number = this@ChapterDto.number.toDoubleOrNull() ?: Double.NaN
+            dateUpload = Instant.tryParse(createdAt)
         }
     }
 }

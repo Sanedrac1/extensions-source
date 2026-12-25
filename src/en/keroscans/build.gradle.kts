@@ -6,10 +6,8 @@ plugins {
 
 keiyoushi {
     name = "KeroScans"
-    versionCode = 0
+    versionCode = 11
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
-    theme = "vinetheme"
 
     source {
         baseUrl = "https://keroscans.net"

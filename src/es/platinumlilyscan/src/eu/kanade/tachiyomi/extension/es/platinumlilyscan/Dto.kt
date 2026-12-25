@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.es.platinumlilyscan
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -31,16 +32,17 @@ class SeriesDto(
     fun toSManga(baseUrl: String) = SManga.create().apply {
         this.title = this@SeriesDto.title.trim()
         this.url = slug // store only the slug
-        this.thumbnail_url = this@SeriesDto.coverUrl?.let { baseUrl + it }
+        this.thumbnailUrl = this@SeriesDto.coverUrl?.let { baseUrl + it }
         this.description = this@SeriesDto.description
         this.author = this@SeriesDto.author
         this.artist = this@SeriesDto.artist
-        this.genre = this@SeriesDto.genres?.mapNotNull { it.genre?.name }?.joinToString()
+        this.genres = this@SeriesDto.genres?.mapNotNull { it.genre?.name }.orEmpty()
+        this.originalLanguage = comicTypeLanguage(type)
         this.status = when (this@SeriesDto.status) {
-            "ONGOING" -> SManga.ONGOING
-            "COMPLETED" -> SManga.COMPLETED
-            "HIATUS" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "ONGOING" -> SManga.Status.ONGOING
+            "COMPLETED" -> SManga.Status.COMPLETED
+            "HIATUS" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
         this.initialized = true
     }
@@ -80,15 +82,15 @@ class CountDto(
 @Serializable
 class ChapterDto(
     val id: String = "",
-    private val number: Float = -1f,
+    private val number: Double = -1.0,
     private val title: String? = null,
     private val publishedAt: String? = null,
     val pages: List<PageDto>? = emptyList(),
 ) {
     fun toSChapter(seriesSlug: String) = SChapter.create().apply {
         this.url = "$seriesSlug#$id" // store only slug#chapterId
-        this.chapter_number = this@ChapterDto.number
-        this.date_upload = Instant.tryParse(this@ChapterDto.publishedAt)
+        this.number = this@ChapterDto.number.takeIf { it >= 0 } ?: Double.NaN
+        this.dateUpload = Instant.tryParse(this@ChapterDto.publishedAt)
         this.name = buildString {
             append("Capítulo ")
             append(this@ChapterDto.number.toString().removeSuffix(".0"))

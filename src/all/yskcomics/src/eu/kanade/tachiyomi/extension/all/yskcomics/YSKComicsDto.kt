@@ -1,8 +1,7 @@
 package eu.kanade.tachiyomi.extension.all.yskcomics
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import keiyoushi.utils.ratingStars
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNames
@@ -35,19 +34,7 @@ class NamedEntity(
     val name: String,
 )
 
-private fun getRatingString(rate: String, rateCount: Int): String {
-    val ratingValue = rate.toDoubleOrNull() ?: 0.0
-    return if (ratingValue > 0.0) {
-        buildString {
-            append("${ratingStars(ratingValue, max = 5)} $rate")
-            if (rateCount > 0) {
-                append(" ($rateCount)")
-            }
-        }
-    } else {
-        ""
-    }
-}
+private fun parseRating(rate: String, rateCount: Int?): SManga.Rating? = SManga.Rating.of(rate.toDoubleOrNull()?.takeIf { it > 0.0 }, 5, rateCount?.takeIf { it > 0 })
 
 // ---
 
@@ -66,24 +53,15 @@ class MangaPopularRaw(
         url = "/$lang/comic/$slug"
         title = fullName
         author = writer.name
-        description = buildString {
-            val ratingStr = getRatingString(rate, 0)
-            if (ratingStr.isNotEmpty()) {
-                append(ratingStr, "\n")
-            }
-            append("Publisher: ", publisher.name, "\n")
-
-            append("\n")
-
-            val plainText = Jsoup
-                .parseBodyFragment(this@MangaPopularRaw.description)
-                .wholeText()
-                .trim()
-            append(plainText)
-        }
-        genre = genres.joinToString { it.name }
-        status = SManga.UNKNOWN
-        thumbnail_url = image
+        description = Jsoup
+            .parseBodyFragment(this@MangaPopularRaw.description)
+            .wholeText()
+            .trim()
+        rating = parseRating(rate, null)
+        extraInfo = listOf(SManga.ExtraInfo("Publisher", publisher.name))
+        genres = this@MangaPopularRaw.genres.map { it.name }
+        status = SManga.Status.UNKNOWN
+        thumbnailUrl = image
     }
 }
 
@@ -101,16 +79,10 @@ class MangaLatestRaw(
         url = "/$lang/comic/$slug"
         title = fullName
         author = writer
-        description = buildString {
-            val ratingStr = getRatingString(rate, rateCount)
-            if (ratingStr.isNotEmpty()) {
-                append(ratingStr, "\n")
-            }
-            trimEnd()
-        }
-        genre = genres.joinToString { it.name }
-        status = SManga.UNKNOWN
-        thumbnail_url = image
+        rating = parseRating(rate, rateCount)
+        genres = this@MangaLatestRaw.genres.map { it.name }
+        status = SManga.Status.UNKNOWN
+        thumbnailUrl = image
     }
 }
 
@@ -123,8 +95,8 @@ class MangaSearchRaw(
     fun toSManga(lang: String) = SManga.create().apply {
         url = "/$lang/comic/$slug"
         title = fullName
-        status = SManga.UNKNOWN
-        thumbnail_url = image
+        status = SManga.Status.UNKNOWN
+        thumbnailUrl = image
     }
 }
 
@@ -162,29 +134,24 @@ class DetailsRaw(
                 append("**Sorry, this content is not available in ", language, ".**\n\n")
             }
 
-            val ratingString = getRatingString(rate, rateCount)
-            if (ratingString.isNotEmpty()) {
-                append(ratingString, "\n")
-            }
-
-            append("Publisher: ", publisher.name, "\n")
-            append("Published at: ", publishedAt, "\n")
-
-            append("\n")
-
             val plainText = Jsoup
                 .parseBodyFragment(this@DetailsRaw.description)
                 .wholeText()
                 .trim()
             append(plainText)
         }
-        genre = genres.joinToString { it.name }
+        rating = parseRating(rate, rateCount)
+        extraInfo = listOf(
+            SManga.ExtraInfo("Publisher", publisher.name),
+            SManga.ExtraInfo("Published at", publishedAt),
+        )
+        genres = this@DetailsRaw.genres.map { it.name }
         status = when (this@DetailsRaw.status) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
-        thumbnail_url = image
+        thumbnailUrl = image
     }
 }
 

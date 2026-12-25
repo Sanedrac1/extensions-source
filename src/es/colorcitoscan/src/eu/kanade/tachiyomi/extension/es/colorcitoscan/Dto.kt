@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.es.colorcitoscan
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -29,7 +30,7 @@ class ComicDataDto(
     fun toSManga(): SManga = SManga.create().apply {
         title = name
         url = "/ver/$slug"
-        thumbnail_url = urlImg
+        thumbnailUrl = urlImg
     }
 
     fun containsQuery(query: String): Boolean = name.contains(query, ignoreCase = true) ||
@@ -82,21 +83,22 @@ class ProjectDetailsDto(
     fun toSManga(): SManga = SManga.create().apply {
         url = "/ver/$slug"
         title = name
-        thumbnail_url = urlImg
+        thumbnailUrl = urlImg
         description = sinopsis
         status = when (state?.estado?.lowercase(Locale.ROOT)) {
-            "en emision", "en emisión" -> SManga.ONGOING
-            "finalizado" -> SManga.COMPLETED
-            "en pausa" -> SManga.ON_HIATUS
-            "cancelado", "abandonado" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "en emision", "en emisión" -> SManga.Status.ONGOING
+            "finalizado" -> SManga.Status.COMPLETED
+            "en pausa" -> SManga.Status.ON_HIATUS
+            "cancelado" -> SManga.Status.CANCELLED
+            "abandonado" -> SManga.Status.DROPPED
+            else -> SManga.Status.UNKNOWN
         }
-        genre = (
+        genres = (
             origins.mapNotNull { it.origin?.name } +
                 genders.mapNotNull { it.gender?.name }
             )
             .distinct()
-            .joinToString()
+        originalLanguage = comicTypeLanguage(origins.firstNotNullOfOrNull { it.origin?.name }?.substringBefore(" "))
         author = autors.mapNotNull { it.name }.joinToString().takeIf { it.isNotBlank() }
         artist = artists.mapNotNull { it.name }.joinToString().takeIf { it.isNotBlank() }
     }
@@ -122,7 +124,7 @@ class ChapterDto(
     fun toSChapter(projectSlug: String): SChapter = SChapter.create().apply {
         url = "/ver/$projectSlug/$slug"
         name = if (!num.isNullOrBlank()) "Capítulo $num" else slug
-        scanlator = this@ChapterDto.name?.takeIf { it.isNotBlank() }
-        date_upload = Instant.tryParse(createdAt)
+        scanlators = listOfNotNull(this@ChapterDto.name?.takeIf { it.isNotBlank() })
+        dateUpload = Instant.tryParse(createdAt)
     }
 }

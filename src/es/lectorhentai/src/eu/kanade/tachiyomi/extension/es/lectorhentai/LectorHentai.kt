@@ -3,16 +3,16 @@ package eu.kanade.tachiyomi.extension.es.lectorhentai
 import android.util.Base64
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
@@ -27,9 +27,9 @@ abstract class LectorHentai : KeiSource() {
 
     override fun OkHttpClient.Builder.configureClient() = rateLimit(2)
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(OrderFilter(1)))
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(OrderFilter(1)))
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(OrderFilter(0)))
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(OrderFilter(0)))
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val urlBuilder = "$baseUrl/tipo/all".toHttpUrl().newBuilder()
@@ -69,7 +69,7 @@ abstract class LectorHentai : KeiSource() {
                 setUrlWithoutDomain(rawHref)
                 title = element.selectFirst("div.bigor div.tt")?.text()?.trim()
                     ?: link.attr("title").trim()
-                thumbnail_url = element.selectFirst("img.ts-post-image")?.let { img ->
+                thumbnailUrl = element.selectFirst("img.ts-post-image")?.let { img ->
                     val src = img.attr("src").ifEmpty { img.attr("data-src") }
                     if (src.startsWith("//")) "https:$src" else img.absUrl("src")
                 }
@@ -98,7 +98,7 @@ abstract class LectorHentai : KeiSource() {
         }
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -119,25 +119,23 @@ abstract class LectorHentai : KeiSource() {
                     .ifEmpty { null }
                 artist = author
 
-                genre = document.select(
+                genres = document.select(
                     "div.infox div.wd-full:contains(Generos) span.mgen a, " +
                         "div.infox div.wd-full:contains(Tags) span.mgen a",
                 )
                     .map { it.text().trim() }
                     .filter { it.isNotBlank() }
                     .distinct()
-                    .joinToString()
-                    .ifEmpty { null }
 
                 description = document.selectFirst("div.infox div.entry-content, div.infox div.desc")?.text()?.trim()
                     ?: document.selectFirst("meta[name=description]")?.attr("content")?.trim()
 
-                thumbnail_url = document.selectFirst("div.thumbook div.thumb img")?.let { img ->
+                thumbnailUrl = document.selectFirst("div.thumbook div.thumb img")?.let { img ->
                     val src = img.attr("src").ifEmpty { img.attr("data-src") }
                     if (src.startsWith("//")) "https:$src" else img.absUrl("src")
                 }
 
-                status = SManga.COMPLETED
+                status = SManga.Status.COMPLETED
             }
         } else {
             manga
@@ -157,7 +155,7 @@ abstract class LectorHentai : KeiSource() {
                 SChapter.create().apply {
                     url = normalizedUrl
                     name = "Capítulo Completo"
-                    chapter_number = 1f
+                    number = 1.0
                 },
             )
         } else {

@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.ja.mangasaison
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.toMarkdown
 import keiyoushi.utils.tryParseDateTime
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNames
@@ -67,7 +68,7 @@ class Ranking(
     fun toSManga() = SManga.create().apply {
         url = titleId.toString()
         title = this@Ranking.title.titleName
-        thumbnail_url = this@Ranking.title.compressedTitleThumbnailPath
+        thumbnailUrl = this@Ranking.title.compressedTitleThumbnailPath
     }
 }
 
@@ -100,7 +101,7 @@ class Hit(
     fun toSManga() = SManga.create().apply {
         url = titleId.toString()
         title = titleName
-        thumbnail_url = compressedTitleThumbnailPath
+        thumbnailUrl = compressedTitleThumbnailPath
     }
 }
 
@@ -125,24 +126,15 @@ class BookTitle(
     fun toSManga() = SManga.create().apply {
         title = titleName
         author = authorNames?.joinToString()
-        description = buildString {
-            longDescription?.let { append(Jsoup.parseBodyFragment(it).text()) }
-
-            titleNameKana?.takeIf { it.isNotEmpty() }?.let {
-                append("\n\nAlternative Title: $it")
-            }
-
-            publisherName?.takeIf { it.isNotEmpty() }?.let {
-                append("\n\nPublisher: $it")
-            }
-
-            magazineName?.takeIf { it.isNotEmpty() }?.let {
-                append("\n\nMagazine: $it")
-            }
-        }
-        genre = genres?.mapNotNull { it.genre?.name }?.joinToString()
-        status = if (hasLastVolume == true) SManga.COMPLETED else SManga.ONGOING
-        thumbnail_url = compressedTitleThumbnailPath
+        description = longDescription?.let { Jsoup.parseBodyFragment(it).toMarkdown() }
+        altTitles = listOfNotNull(titleNameKana)
+        extraInfo = listOf(
+            SManga.ExtraInfo("Publisher", publisherName),
+            SManga.ExtraInfo("Magazine", magazineName),
+        )
+        genres = this@BookTitle.genres?.mapNotNull { it.genre?.name }.orEmpty()
+        status = if (hasLastVolume == true) SManga.Status.COMPLETED else SManga.Status.ONGOING
+        thumbnailUrl = compressedTitleThumbnailPath
     }
 }
 
@@ -178,13 +170,10 @@ class BookContent(
 
     fun toSChapter() = SChapter.create().apply {
         url = distributionId
-        name = when {
-            isLocked -> "🔒 "
-            isPreview -> "🔒 (Preview) "
-            else -> ""
-        } + contentName
-        date_upload = dateFormat.tryParseDateTime(salesStartAt)
-        chapter_number = volumeNo?.toFloat() ?: -1f
+        name = if (isPreview) "(Preview) $contentName" else contentName
+        contentAccess = if (isLocked || isPreview) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
+        dateUpload = dateFormat.tryParseDateTime(salesStartAt)
+        volume = volumeNo
         val readableId = limitedReadPeriodBookContent?.distributionId ?: sampleDistributionId.takeIf { isPreview }
         if (readableId != null) {
             memo = buildJsonObject {

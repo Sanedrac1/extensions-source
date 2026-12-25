@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "OrckuMangas"
-    versionCode = 8
+    versionCode = 9
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         name = "Orcku Mangas"

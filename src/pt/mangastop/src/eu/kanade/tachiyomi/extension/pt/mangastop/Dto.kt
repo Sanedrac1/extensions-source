@@ -1,8 +1,9 @@
 package eu.kanade.tachiyomi.extension.pt.mangastop
 
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParseDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -53,7 +54,7 @@ internal class MangaDto(
     fun toSManga() = SManga.create().apply {
         url = id.toString()
         title = titulo
-        thumbnail_url = thumbnail?.takeIf { it.isNotEmpty() }
+        thumbnailUrl = thumbnail?.takeIf { it.isNotEmpty() }
     }
 }
 
@@ -76,29 +77,24 @@ internal class ObraDto(
     fun toSManga() = SManga.create().apply {
         url = id.toString()
         title = titulo
-        thumbnail_url = capaUrl?.takeIf { it.isNotEmpty() }
+        thumbnailUrl = capaUrl?.takeIf { it.isNotEmpty() }
         author = mangaAutor.joinToString { it.nome }.ifEmpty { autor }?.takeIf { it.isNotBlank() }
         artist = mangaArtista.joinToString { it.nome }.ifEmpty { artista }?.takeIf { it.isNotBlank() }
-        description = buildString {
-            sinopse?.let { append(Jsoup.parseBodyFragment(it).wholeText().trim()) }
-            if (!alternativo.isNullOrBlank()) {
-                if (isNotEmpty()) append("\n\n")
-                append("Títulos alternativos: ")
-                append(alternativo)
-            }
-        }.ifEmpty { null }
-        genre = (generos.map { it.nome } + listOfNotNull(tipo)).joinToString()
+        description = sinopse?.let { Jsoup.parseBodyFragment(it).wholeText().trim() }
+        altTitles = listOfNotNull(alternativo)
+        genres = (generos.map { it.nome } + listOfNotNull(tipo))
+        originalLanguage = comicTypeLanguage(tipo)
         status = when (this@ObraDto.status?.lowercase()) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
         memo = buildJsonObject { put("id", id.toString()) }
         initialized = true
     }
 
-    fun toSChapterList() = capitulos.map { it.toSChapter() }.sortedByDescending { it.chapter_number }
+    fun toSChapterList() = capitulos.map { it.toSChapter() }.sortedByDescending { it.number?.takeIf { n -> n.isFinite() } ?: Double.NEGATIVE_INFINITY }
 }
 
 @Serializable
@@ -114,11 +110,11 @@ internal class CapituloDto(
     @SerialName("data_publicacao") private val dataPublicacao: String? = null,
 ) {
     fun toSChapter() = SChapter.create().apply {
-        val number = numero?.replace(',', '.')?.toFloatOrNull()
+        val parsed = numero?.replace(',', '.')?.toDoubleOrNull()
         url = id.toString()
-        name = number?.let { "Capítulo ${it.toString().removeSuffix(".0")}" } ?: tituloPost
-        chapter_number = number ?: -1f
-        date_upload = DATE_FORMAT.tryParseDate(dataPublicacao, SAO_PAULO)
+        name = parsed?.let { "Capítulo ${it.toString().removeSuffix(".0")}" } ?: tituloPost
+        number = parsed ?: Double.NaN
+        dateUpload = DATE_FORMAT.tryParseDate(dataPublicacao, SAO_PAULO)
     }
 }
 

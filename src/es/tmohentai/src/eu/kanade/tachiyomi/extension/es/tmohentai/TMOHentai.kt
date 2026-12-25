@@ -2,16 +2,16 @@ package eu.kanade.tachiyomi.extension.es.tmohentai
 
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
@@ -27,10 +27,10 @@ abstract class TMOHentai : KeiSource() {
     override fun OkHttpClient.Builder.configureClient() = rateLimit(2)
 
     // ============================== Popular ==============================
-    override suspend fun getPopularManga(page: Int): MangasPage = parseMangaList(client.get("$baseUrl/biblioteca?order_item=likes_count&order_dir=desc&title=&page=$page", Fetch.DOCUMENT))
+    override suspend fun getPopularMangaList(page: Int): MangasPage = parseMangaList(client.get("$baseUrl/biblioteca?order_item=likes_count&order_dir=desc&title=&page=$page", Fetch.DOCUMENT))
 
     // ============================== Latest ==============================
-    override suspend fun getLatestUpdates(page: Int): MangasPage = parseMangaList(client.get("$baseUrl/biblioteca?order_item=creation&order_dir=desc&title=&page=$page", Fetch.DOCUMENT))
+    override suspend fun getLatestMangaList(page: Int): MangasPage = parseMangaList(client.get("$baseUrl/biblioteca?order_item=creation&order_dir=desc&title=&page=$page", Fetch.DOCUMENT))
 
     private fun parseMangaList(response: Response): MangasPage {
         val document = response.asJsoup()
@@ -41,7 +41,7 @@ abstract class TMOHentai : KeiSource() {
 
     private fun mangaFromElement(element: Element): SManga = SManga.create().apply {
         title = element.select("h3.manga-card__title").text()
-        thumbnail_url = element.select("img.manga-card__cover").attr("abs:src")
+        thumbnailUrl = element.select("img.manga-card__cover").attr("abs:src")
         setUrlWithoutDomain(element.attr("abs:href"))
     }
 
@@ -71,7 +71,7 @@ abstract class TMOHentai : KeiSource() {
     }
 
     // ============================== Details & Chapters ==============================
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -85,19 +85,19 @@ abstract class TMOHentai : KeiSource() {
 
     private fun parseMangaDetails(document: Document): SManga = SManga.create().apply {
         title = document.select("h1#md-title").text()
-        thumbnail_url = document.select("img#md-cover").attr("abs:src")
+        thumbnailUrl = document.select("img#md-cover").attr("abs:src")
         description = document.select("div.md-info-row--synopsis div.md-info-row__value").text()
 
         val type = document.select("span.md-badge--type").text()
         val tags = document.select("ul#md-tags-list a span, ul#md-tags-list span.label").map { it.text() }
-        genre = (listOf(type) + tags).filter { it.isNotBlank() }.joinToString(", ")
+        genres = (listOf(type) + tags).filter { it.isNotBlank() }
 
         val authorName = document.select("span.md-badge--author").text().trim()
         val artistName = document.select("a.md-badge--uploader").text()
             .replace("TMOHentai", "", ignoreCase = true).trim()
         author = authorName.ifEmpty { artistName }
         artist = artistName.ifEmpty { authorName }
-        status = SManga.UNKNOWN
+        status = SManga.Status.UNKNOWN
     }
 
     private fun parseChapterList(document: Document): List<SChapter> = document.select("a.md-preview-read-btn").map { element ->

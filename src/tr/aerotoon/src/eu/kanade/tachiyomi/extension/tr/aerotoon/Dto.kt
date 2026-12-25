@@ -1,9 +1,10 @@
 package eu.kanade.tachiyomi.extension.tr.aerotoon
 
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.MarkdownDescription
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParseDateTime
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -44,22 +45,23 @@ class SeriesDto(
     fun toSManga() = SManga.create().apply {
         url = id.toString()
         title = this@SeriesDto.title
-        thumbnail_url = coverUrl
+        thumbnailUrl = coverUrl
         author = this@SeriesDto.author?.trim()?.ifEmpty { null }
         artist = this@SeriesDto.artist?.trim()?.ifEmpty { null }
-        genre = (listOfNotNull(TYPE_LABELS[type]) + genres).distinct().joinToString().ifEmpty { null }
+        genres = (listOfNotNull(TYPE_LABELS[type]) + this@SeriesDto.genres).distinct()
+        originalLanguage = comicTypeLanguage(type)
         status = when (this@SeriesDto.status) {
-            "ongoing", "current" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "cancelled" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "ongoing", "current" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "cancelled" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
+        rating = SManga.Rating.of(this@SeriesDto.rating, max = 5)
         // Alternative names are one free text, and some of them contain commas
+        altTitles = listOfNotNull(altNames)
         description = MarkdownDescription.Builder()
-            .rating(rating, max = 5)
             .description(this@SeriesDto.description)
-            .altTitles(listOfNotNull(altNames))
             .build()
     }
 }
@@ -78,21 +80,21 @@ class SeriesDetailsDto(
 @Serializable
 class ChapterDto(
     private val id: Int,
-    @SerialName("chapter_number") val chapterNumber: Float,
+    @SerialName("chapter_number") val chapterNumber: Double,
     private val title: String? = null,
     @SerialName("created_at") private val createdAt: String? = null,
     @SerialName("external_url") val externalUrl: String? = null,
 ) {
     fun toSChapter(seriesId: String) = SChapter.create().apply {
-        val number = chapterNumber.toString().removeSuffix(".0")
-        val subtitle = title?.takeUnless { it.isBlank() || it == number || it.equals("Bölüm $number", ignoreCase = true) }
+        val numberString = this@ChapterDto.chapterNumber.toString().removeSuffix(".0")
+        val subtitle = title?.takeUnless { it.isBlank() || it == numberString || it.equals("Bölüm $numberString", ignoreCase = true) }
         url = id.toString()
-        name = if (subtitle == null) "Bölüm $number" else "Bölüm $number - $subtitle"
-        chapter_number = chapterNumber
-        date_upload = DATE_FORMAT.tryParseDateTime(createdAt, ZoneOffset.UTC)
+        name = if (subtitle == null) "Bölüm $numberString" else "Bölüm $numberString - $subtitle"
+        number = this@ChapterDto.chapterNumber
+        dateUpload = DATE_FORMAT.tryParseDateTime(createdAt, ZoneOffset.UTC)
         memo = buildJsonObject {
             put("series", seriesId)
-            put("number", number)
+            put("number", numberString)
         }
     }
 }

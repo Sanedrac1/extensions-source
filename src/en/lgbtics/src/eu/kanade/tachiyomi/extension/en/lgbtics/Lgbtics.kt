@@ -2,11 +2,11 @@ package eu.kanade.tachiyomi.extension.en.lgbtics
 
 import eu.kanade.tachiyomi.multisrc.madara.MadaraNoAjax
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.SManga
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
@@ -108,11 +108,7 @@ abstract class Lgbtics : MadaraNoAjax() {
 
     override fun parseDetails(document: Document, id: String, preserveUrl: String?): SManga {
         val manga = super.parseDetails(document, id, preserveUrl)
-        document.selectFirst("div.post-total-rating span.score")?.text()?.toFloatOrNull()?.let { rating ->
-            val formatted = "%.1f".format(Locale.US, rating).removeSuffix(".0")
-            manga.description =
-                listOfNotNull("Rating: $formatted/5", manga.description).joinToString("\n\n")
-        }
+        manga.rating = SManga.Rating.of(document.selectFirst("div.post-total-rating span.score")?.text()?.toFloatOrNull(), max = 5)
         return manga
     }
 }

@@ -1,15 +1,15 @@
 package eu.kanade.tachiyomi.extension.all.thehentai
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.MarkdownDescription
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
@@ -33,9 +33,9 @@ abstract class TheHentai : KeiSource() {
     // The site only lists its posts by date
     override val supportsLatest = false
 
-    override suspend fun getPopularManga(page: Int): MangasPage = fetchList(baseUrl.toHttpUrl().newBuilder().addPage(page).build())
+    override suspend fun getPopularMangaList(page: Int): MangasPage = fetchList(baseUrl.toHttpUrl().newBuilder().addPage(page).build())
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = throw UnsupportedOperationException()
+    override suspend fun getLatestMangaList(page: Int): MangasPage = throw UnsupportedOperationException()
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val category = filters.firstInstanceOrNull<CategoryFilter>()?.slug
@@ -60,7 +60,7 @@ abstract class TheHentai : KeiSource() {
             SManga.create().apply {
                 setUrlWithoutDomain(link.absUrl("href"))
                 title = link.text()
-                thumbnail_url = card.selectFirst(".img_cage img")?.absUrl("src")
+                thumbnailUrl = card.selectFirst(".img_cage img")?.absUrl("src")
             }
         }
 
@@ -88,7 +88,7 @@ abstract class TheHentai : KeiSource() {
         }
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -105,7 +105,7 @@ abstract class TheHentai : KeiSource() {
             SChapter.create().apply {
                 url = manga.url
                 name = "Chapter"
-                date_upload = dateFormat.tryParseDate(date?.text(), ZONE)
+                dateUpload = dateFormat.tryParseDate(date?.text(), ZONE)
             }.let(::listOf)
         }
 
@@ -114,23 +114,17 @@ abstract class TheHentai : KeiSource() {
 
     private fun Document.toSManga() = SManga.create().apply {
         title = selectFirst(".post_title span")!!.text()
-        thumbnail_url = selectFirst("meta[property=og:image]")?.absUrl("content")
+        thumbnailUrl = selectFirst("meta[property=og:image]")?.absUrl("content")
         artist = select(".tdArtist a").joinToString { it.tagText() }.ifEmpty { null }
         author = artist
-        genre = select(".tdCategory a, .tdTag a").map { it.tagText() }
+        genres = select(".tdCategory a, .tdTag a").map { it.tagText() }
             .filter { it.isNotEmpty() }
             .distinct()
-            .joinToString()
-            .ifEmpty { null }
-        description = MarkdownDescription.Builder()
-            .description(selectFirst(".description"))
-            .apply {
-                // Series, parody, characters, group, translator and cosplayer, under the site's own labels
-                select(".postInfo :is(.tdSerie, .tdParody, .tdCharacter, .tdGroup, .tdTranslator, .tdCosplayer)").forEach { values ->
-                    field(values.previousElementSibling()!!.text(), values.select("a").map { it.tagText() })
-                }
-            }
-            .build()
+        description = MarkdownDescription.Builder().description(selectFirst(".description")).build()
+        // Series, parody, characters, group, translator and cosplayer, under the site's own labels
+        extraInfo = select(".postInfo :is(.tdSerie, .tdParody, .tdCharacter, .tdGroup, .tdTranslator, .tdCosplayer)").map { values ->
+            SManga.ExtraInfo(values.previousElementSibling()!!.text(), values.select("a").map { it.tagText() })
+        }
     }
 
     // Each image has its own page: the thumbnails don't tell a JPEG from a PNG or a video

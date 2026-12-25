@@ -8,11 +8,10 @@ keiyoushi {
     name = "Read Sakamoto Days Manga Online"
     versionCode = 0
     contentWarning = ContentWarning.SAFE
-    libVersion = "1.6"
     theme = "mangacatalog"
 
     source {
         lang = "en"
-        baseUrl = "https://ww2.readsakadays.com"
+        baseUrl = "https://ww3.readsakadays.com"
     }
 }

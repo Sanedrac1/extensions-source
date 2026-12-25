@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.ja.mangaruu
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
@@ -41,7 +41,7 @@ class MangaDto(
     fun toSManga() = SManga.create().apply {
         url = slug
         title = name
-        thumbnail_url = image?.let { "$THUMBNAIL_URL/$it" }
+        thumbnailUrl = image?.let { "$THUMBNAIL_URL/$it" }
     }
 }
 
@@ -64,7 +64,7 @@ class CatalogEntryDto(
     fun toSManga() = SManga.create().apply {
         url = slug
         title = name
-        thumbnail_url = img?.let { "$THUMBNAIL_URL/$it" }
+        thumbnailUrl = img?.let { "$THUMBNAIL_URL/$it" }
     }
 }
 
@@ -96,21 +96,19 @@ class MangaDetailsDto(
         title = name
         author = this@MangaDetailsDto.author?.takeUnless { it == "更新中" }
         status = when (type) {
-            "incomplete" -> SManga.ONGOING
-            "complete" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "incomplete" -> SManga.Status.ONGOING
+            "complete" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
-        genre = genres.takeIf { it.isNotEmpty() }?.joinToString { it.name }
-        thumbnail_url = image?.let { "$THUMBNAIL_URL/$it" }
+        genres = this@MangaDetailsDto.genres.map { it.name }
+        thumbnailUrl = image?.let { "$THUMBNAIL_URL/$it" }
         description = buildString {
             content?.parseAs<ContentDto>()?.blocks?.forEach { block ->
                 block.data.text?.let { append(Jsoup.parseBodyFragment(it).text(), "\n\n") }
                 block.data.items?.forEach { append("- ", Jsoup.parseBodyFragment(it).text(), "\n") }
             }
-            if (names.isNotEmpty()) {
-                append("別名: ", names.joinToString { it.name })
-            }
         }.trim().ifEmpty { null }
+        altTitles = names.map { it.name }
     }
 
     fun toSChapterList() = chapters.map { it.toSChapter() }
@@ -133,7 +131,7 @@ class ContentDataDto(
 
 @Serializable
 class ChapterDto(
-    private val name: Float? = null,
+    private val name: Double?,
     private val title: String? = null,
     @SerialName("published_at") private val publishedAt: String? = null,
     private val path: String,
@@ -144,7 +142,8 @@ class ChapterDto(
             this@ChapterDto.name?.let { "第${it.toString().removeSuffix(".0")}話" },
             title,
         ).joinToString(" ")
-        date_upload = Instant.tryParse(publishedAt)
+        number = this@ChapterDto.name ?: Double.NaN
+        dateUpload = Instant.tryParse(publishedAt)
     }
 }
 

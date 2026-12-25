@@ -8,7 +8,6 @@ keiyoushi {
     name = "Mangakuri"
     versionCode = 35
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
     theme = "loneseal"
 
     source {

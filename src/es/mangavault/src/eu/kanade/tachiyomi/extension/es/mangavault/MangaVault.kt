@@ -1,25 +1,30 @@
 package eu.kanade.tachiyomi.extension.es.mangavault
 
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
+import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.MarkdownDescription
+import keiyoushi.utils.array
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
+import keiyoushi.utils.int
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.sha256
+import keiyoushi.utils.toJsonRequestBody
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.CacheControl
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.nodes.Document
@@ -29,21 +34,21 @@ abstract class MangaVault : KeiSource() {
 
     override val supportsFilterFetching = true
 
-    // The site's only ranking is the home page's popular series of the week
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    // The site's only ranking is the home page's trending series of the week
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val document = client.get(baseUrl, Fetch.DOCUMENT).asJsoup()
-        val section = document.selectFirst("h2:containsOwn(Popular de esta semana)")!!.closest("section")!!
+        val section = document.selectFirst("h2:containsOwn(Popular esta semana)")!!.closest("section")!!
         val mangas = section.select("a[href^=/manga/]").map { card ->
             SManga.create().apply {
                 setUrlWithoutDomain(card.absUrl("href"))
                 title = card.selectFirst("h3")!!.text()
-                thumbnail_url = card.selectFirst("img")?.absUrl("src")
+                thumbnailUrl = card.selectFirst("img")?.absUrl("src")
             }
         }
         return MangasPage(mangas, false)
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getSearchMangaList(page, "", FilterList())
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getSearchMangaList(page, "", FilterList())
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val url = "$baseUrl/api/mangas/search".toHttpUrl().newBuilder().apply {
@@ -55,68 +60,95 @@ abstract class MangaVault : KeiSource() {
             addQueryParameter("nsfwMode", filters.firstInstanceOrNull<NsfwFilter>()?.value ?: "include")
             addQueryParameter("page", page.toString())
         }.build()
+        solveShield()
         val result = client.get(url, Fetch.XHR.from("/explore")).parseAs<SearchResponse>()
-        // Novels are text
-        val mangas = result.results.filter { it.contentType != "novel" }.map { it.toSManga() }
-        return MangasPage(mangas, result.hasMore)
+        return MangasPage(result.results.map { it.toSManga() }, result.hasMore)
+    }
+
+    // The API answers 403 without the cookie the site's proof of work sets: a nonce whose SHA-256 with a counter
+    // starts with `difficulty` zeros. The cookie lasts 2 hours, so the jar dropping it is when to solve again.
+    private suspend fun solveShield() {
+        if (client.cookieJar.loadForRequest(baseUrl.toHttpUrl()).any { it.name == SHIELD_COOKIE }) return
+        val shieldUrl = "$baseUrl/api/v1/shield"
+        val challenge = client.get(shieldUrl, Fetch.XHR.from("/explore"), CacheControl.FORCE_NETWORK).parseAs<ShieldChallenge>()
+        val prefix = "0".repeat(challenge.difficulty)
+        val solution = generateSequence(0) { it + 1 }.first { "${challenge.nonce}:$it".sha256().toHexString().startsWith(prefix) }
+        client.post(shieldUrl, Fetch.XHR.from("/explore"), challenge.solve(solution).toJsonRequestBody()).close()
     }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         val segments = url.pathSegments
         if (url.host.removePrefix("www.") != baseUrl.toHttpUrl().host || segments.first() != "manga" || segments.size < 2) return null
         val manga = SManga.create().apply { this.url = "/manga/${segments[1]}" }
-        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga
+        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga()
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
-        val list = document.island<ChapterListProps>("ChapterList").chapters.map { it.toSChapter(manga.url) }
-        return SMangaUpdate(document.toSManga(manga.url), list)
+        val mangaUrl = getMangaUrl(manga)
+        val document = client.get(mangaUrl, Fetch.DOCUMENT).asJsoup()
+        return SMangaUpdate(document.toSManga(manga.url)) {
+            if (!fetchChapters) return@SMangaUpdate chapters
+            val token = document.island<SeriesChaptersProps>("chaptersToken").chaptersToken
+            solveShield()
+            val url = "$baseUrl/api/v1/series-chapters".toHttpUrl().newBuilder().addQueryParameter("t", token).build()
+            client.get(url, Fetch.XHR.from(mangaUrl)).parseAs<ChapterListResponse>().chapters.map { it.toSChapter(manga.url) }
+        }
     }
 
     private fun Document.toSManga(url: String) = SManga.create().apply {
         this.url = url
         title = selectFirst("main h1")!!.text()
-        thumbnail_url = selectFirst("main img[fetchpriority=high]")?.absUrl("src")
+        thumbnailUrl = selectFirst("main img[fetchpriority=high]")?.absUrl("src")
         val byline = selectFirst("main p:containsOwn(por)")
         author = byline?.selectFirst("span")?.text()
         // Type, status and demographic, then the genres
         val tags = selectFirst("main details")?.previousElementSibling()?.select("span")?.map { it.text() }.orEmpty()
         status = when {
-            "En emisión" in tags -> SManga.ONGOING
-            "Finalizado" in tags -> SManga.COMPLETED
-            "Pausado" in tags -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "En emisión" in tags -> SManga.Status.ONGOING
+            "Finalizado" in tags -> SManga.Status.COMPLETED
+            "Pausado" in tags -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
-        genre = tags.filterNot { it in STATUSES }.joinToString().ifEmpty { null }
+        genres = tags.filterNot { it in STATUSES }
         description = MarkdownDescription.Builder()
             .description(selectFirst("main details > p"))
-            .altTitles(byline?.nextElementSibling()?.text()?.split(" · ").orEmpty())
             .build()
+        altTitles = byline?.nextElementSibling()?.text()?.split(" · ").orEmpty()
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
-        return document.island<ReaderProps>("MangaReader").imageUrls.mapIndexed { i, url -> Page(i, imageUrl = url) }
+        val chapterUrl = getChapterUrl(chapter)
+        val token = client.get(chapterUrl, Fetch.DOCUMENT).asJsoup().island<ReaderProps>("readerToken").readerToken
+        solveShield()
+        val url = "$baseUrl/api/v1/reader-pages".toHttpUrl().newBuilder().addQueryParameter("t", token).build()
+        val response = client.get(url, Fetch.XHR.from(chapterUrl), ensureSuccess = false)
+        if (response.code == 403) {
+            val error = response.parseAs<ApiError>().error
+            // Guests can read 3 chapters in total, counted with a cookie that lasts a year
+            if (error == "registration_required") throw Exception("Límite de capítulos gratis alcanzado, inicia sesión en WebView")
+            throw HttpException(403)
+        }
+        if (!response.isSuccessful) throw HttpException(response.code).also { response.close() }
+        return response.parseAs<ReaderPages>().pages.mapIndexed { i, imageUrl -> Page(i, imageUrl = imageUrl) }
     }
 
-    override suspend fun fetchFilterData(): JsonElement = client.get("$baseUrl/explore", Fetch.DOCUMENT).asJsoup().islandProps("MangaExplorer")
+    override suspend fun fetchFilterData(): JsonElement = client.get("$baseUrl/explore", Fetch.DOCUMENT).asJsoup().islandProps("genreOptions")
 
     override fun getFilterList(data: JsonElement?) = getFilters(data?.parseAs<ExplorerProps>()?.genreOptions)
 
-    private inline fun <reified T> Document.island(component: String): T = islandProps(component).parseAs<T>()
+    private inline fun <reified T> Document.island(prop: String): T = islandProps(prop).parseAs<T>()
 
-    // An Astro component's server-side props, in Astro's own encoding: [0, value] or [1, array]
-    private fun Document.islandProps(component: String): JsonElement = selectFirst("astro-island[component-url*=/$component.]")!!.attr("props").parseAs<JsonElement>().fromAstro()
+    // The server-side props of the Astro island that has this prop, in Astro's own encoding: [0, value] or [1, array]
+    private fun Document.islandProps(prop: String): JsonElement = selectFirst("astro-island[props*='\"$prop\":']")!!.attr("props").parseAs<JsonElement>().fromAstro()
 
     private fun JsonElement.fromAstro(): JsonElement = when {
-        this is JsonArray && size == 2 && this[0] is JsonPrimitive -> when (this[0].jsonPrimitive.int) {
-            1 -> JsonArray(this[1].let { it as JsonArray }.map { it.fromAstro() })
+        this is JsonArray && size == 2 && this[0] is JsonPrimitive -> when (this[0].int) {
+            1 -> JsonArray(this[1].array.map { it.fromAstro() })
             else -> this[1].fromAstro()
         }
         this is JsonObject -> JsonObject(mapValues { it.value.fromAstro() })
@@ -124,6 +156,7 @@ abstract class MangaVault : KeiSource() {
     }
 
     companion object {
+        private const val SHIELD_COOKIE = "__mv_sh"
         private val STATUSES = setOf("En emisión", "Finalizado", "Pausado")
     }
 }

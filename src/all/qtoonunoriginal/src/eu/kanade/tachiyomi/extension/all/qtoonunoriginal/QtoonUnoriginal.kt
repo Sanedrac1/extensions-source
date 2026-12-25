@@ -1,18 +1,19 @@
 package eu.kanade.tachiyomi.extension.all.qtoonunoriginal
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.MarkdownDescription
 import keiyoushi.utils.asJsoup
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.firstInstance
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
@@ -21,6 +22,7 @@ import keiyoushi.utils.tryParseDate
 import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -35,9 +37,9 @@ abstract class QtoonUnoriginal : KeiSource() {
     // The site page each listing page starts from: see getListing
     private val listingPages = ConcurrentHashMap<String, Int>()
 
-    override suspend fun getPopularManga(page: Int) = getListing(browseUrl("popular"), page)
+    override suspend fun getPopularMangaList(page: Int) = getListing(browseUrl("popular"), page)
 
-    override suspend fun getLatestUpdates(page: Int) = getListing(browseUrl("latest"), page)
+    override suspend fun getLatestMangaList(page: Int) = getListing(browseUrl("latest"), page)
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val url = browseUrl(filters.firstInstance<SortFilter>().value).newBuilder()
@@ -77,7 +79,7 @@ abstract class QtoonUnoriginal : KeiSource() {
     private fun seriesCard(card: Element) = SManga.create().apply {
         setUrlWithoutDomain(card.selectFirst("a")!!.absUrl("href"))
         title = card.selectFirst(".mangaName")!!.text()
-        thumbnail_url = card.selectFirst("img")?.absUrl("src")
+        thumbnailUrl = card.selectFirst("img")?.absUrl("src")
     }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
@@ -94,7 +96,7 @@ abstract class QtoonUnoriginal : KeiSource() {
         }
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -109,18 +111,20 @@ abstract class QtoonUnoriginal : KeiSource() {
 
     private fun parseSeries(document: Document) = SManga.create().apply {
         title = document.selectFirst("h1.title")!!.text()
-        thumbnail_url = document.selectFirst("img.image")?.absUrl("src")
+        thumbnailUrl = document.selectFirst("img.image")?.absUrl("src")
         author = document.select("a.detail-author-link").joinToString { it.text() }.ifEmpty { null }
-        genre = document.select(".detail-meta-chip[class*=detail-meta-chip--], ul.tag a").map { it.text() }.distinct().joinToString().ifEmpty { null }
+        genres = document.select(".detail-meta-chip[class*=detail-meta-chip--], ul.tag a").map { it.text() }.distinct()
         status = when {
-            document.selectFirst(".detail-meta-chip.chip-ongoing") != null -> SManga.ONGOING
-            document.selectFirst(".detail-meta-chip.chip-done") != null -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            document.selectFirst(".detail-meta-chip.chip-ongoing") != null -> SManga.Status.ONGOING
+            document.selectFirst(".detail-meta-chip.chip-done") != null -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
         description = MarkdownDescription.Builder()
             .description(document.selectFirst("#syn-clamp"))
-            .altTitles(document.selectFirst("#alt-titles")?.textNodes().orEmpty().map { it.text().trim() }.filter { it.isNotEmpty() })
             .build()
+        altTitles = document.selectFirst("#alt-titles")?.textNodes().orEmpty().map { it.text() }
+        // The series' path starts with its type
+        originalLanguage = comicTypeLanguage(document.selectFirst("link[rel=canonical]")?.absUrl("href")?.toHttpUrlOrNull()?.pathSegments?.firstOrNull())
     }
 
     private fun parseChapters(document: Document) = document.select("#episode-list > li[data-ep-num]").mapNotNull { row ->
@@ -128,8 +132,8 @@ abstract class QtoonUnoriginal : KeiSource() {
         SChapter.create().apply {
             setUrlWithoutDomain(link.absUrl("href"))
             name = row.selectFirst("h3.name")!!.text()
-            chapter_number = row.attr("data-ep-num").toFloatOrNull() ?: -1f
-            date_upload = DateTimeFormatter.ISO_LOCAL_DATE.tryParseDate(row.selectFirst("p.time")?.text())
+            number = row.attr("data-ep-num").toDoubleOrNull() ?: Double.NaN
+            dateUpload = DateTimeFormatter.ISO_LOCAL_DATE.tryParseDate(row.selectFirst("p.time")?.text())
         }
     }
 

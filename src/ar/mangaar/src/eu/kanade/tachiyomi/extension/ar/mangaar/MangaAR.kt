@@ -1,21 +1,19 @@
 package eu.kanade.tachiyomi.extension.ar.mangaar
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.string
 import keiyoushi.utils.toJsonElement
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -26,13 +24,13 @@ abstract class MangaAR : KeiSource() {
     private val apiUrl get() = "$baseUrl/api"
 
     // Like the site's popular page: the most read series of the week, then the trending ones
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val data = client.get("$apiUrl/public/trending", Fetch.XHR).parseAs<TrendingDto>()
         val mangas = (data.popular + data.trending).map { it.toSManga(baseUrl.toHttpUrl()) }.distinctBy { it.url }
         return MangasPage(mangas, false)
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val data = client.get("$apiUrl/public/recent-chapters?limit=30&mode=diverse", Fetch.XHR).parseAs<RecentChaptersDto>()
         return MangasPage(data.chapters.map { it.toSManga(baseUrl.toHttpUrl()) }.distinctBy { it.url }, false)
     }
@@ -51,7 +49,7 @@ abstract class MangaAR : KeiSource() {
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         if (!isSiteUrl(url) || url.pathSegments.firstOrNull() != "manga") return null
         val id = url.pathSegments.getOrNull(1)?.substringBefore('-')?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: return null
-        return getMangaUpdate(SManga.create().apply { this.url = id }, emptyList(), fetchDetails = true, fetchChapters = false).manga
+        return getMangaUpdate(SManga.create().apply { this.url = id }, emptyList(), fetchDetails = true, fetchChapters = false).manga()
     }
 
     override suspend fun getMangasByUrl(url: HttpUrl, page: Int): MangasPage {
@@ -71,28 +69,15 @@ abstract class MangaAR : KeiSource() {
         return MangasPage(data.manga.map { it.toSManga(baseUrl.toHttpUrl()) }, data.hasMore)
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate = coroutineScope {
-        val details = async {
-            if (fetchDetails) {
-                client.get("$apiUrl/public/manga/${manga.url}", Fetch.XHR).parseAs<MangaDetailsDto>().toSManga(baseUrl.toHttpUrl())
-            } else {
-                manga
-            }
-        }
-        val chapterList = async {
-            if (fetchChapters) {
-                client.get("$apiUrl/public/manga/${manga.url}/chapters", Fetch.XHR).parseAs<ChapterListDto>().toSChapterList(manga.url)
-            } else {
-                chapters
-            }
-        }
-        SMangaUpdate(details.await(), chapterList.await())
-    }
+    ): SMangaUpdate = SMangaUpdate(
+        manga = { if (fetchDetails) client.get("$apiUrl/public/manga/${manga.url}", Fetch.XHR).parseAs<MangaDetailsDto>().toSManga(baseUrl.toHttpUrl()) else manga },
+        chapters = { if (fetchChapters) client.get("$apiUrl/public/manga/${manga.url}/chapters", Fetch.XHR).parseAs<ChapterListDto>().toSChapterList(manga.url) else chapters },
+    )
 
     // Chapters from MangaDex come through the site's image proxy, its own translations from its server
     override suspend fun getPageList(chapter: SChapter): List<Page> {

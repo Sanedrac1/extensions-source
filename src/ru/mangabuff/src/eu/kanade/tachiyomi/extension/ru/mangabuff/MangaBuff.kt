@@ -4,23 +4,23 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
-import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.DEFAULT_CACHE_CONTROL
 import keiyoushi.network.Fetch
 import keiyoushi.network.fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
@@ -33,6 +33,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.asResponseBody
 import okio.Buffer
@@ -112,7 +113,12 @@ abstract class MangaBuff :
     private fun getToken(): String {
         storedToken?.let { return it }
 
-        val request = GET(baseUrl, headers).newBuilder().fetch(Fetch.DOCUMENT).build()
+        val request = Request.Builder()
+            .url(baseUrl)
+            .headers(headers)
+            .cacheControl(DEFAULT_CACHE_CONTROL)
+            .fetch(Fetch.DOCUMENT)
+            .build()
         val response = client.newCall(request).execute()
 
         response.use {
@@ -130,10 +136,10 @@ abstract class MangaBuff :
     }
 
     // ============================== Popular ===============================
-    override suspend fun getPopularManga(page: Int): MangasPage = makeCatalogRequest(page, "real_views")
+    override suspend fun getPopularMangaList(page: Int): MangasPage = makeCatalogRequest(page, "real_views")
 
     // ============================== Latest ===============================
-    override suspend fun getLatestUpdates(page: Int): MangasPage = makeCatalogRequest(page, "updated_at")
+    override suspend fun getLatestMangaList(page: Int): MangasPage = makeCatalogRequest(page, "updated_at")
 
     // ============================== Search ===============================
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
@@ -204,7 +210,7 @@ abstract class MangaBuff :
                 title = element.selectFirst(".cards__name")!!.text()
 
                 val slug = "$baseUrl$url".toHttpUrl().pathSegments.last()
-                thumbnail_url = "$baseUrl/img/manga/posters/$slug.jpg"
+                thumbnailUrl = "$baseUrl/img/manga/posters/$slug.jpg"
             }
         }
 
@@ -218,13 +224,13 @@ abstract class MangaBuff :
             val tmpManga = SManga.create().apply {
                 this.url = "/${url.pathSegments[0]}/${url.pathSegments[1]}"
             }
-            return getMangaUpdate(tmpManga, emptyList(), fetchDetails = true, fetchChapters = false).manga
+            return getMangaUpdate(tmpManga, emptyList(), fetchDetails = true, fetchChapters = false).manga()
         }
         return null
     }
 
     // ============================== Manga Details ======================================
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -256,65 +262,26 @@ abstract class MangaBuff :
     private fun parseMangaDetails(document: Document, mangaUrl: String): SManga = SManga.create().apply {
         title = document.selectFirst("h1, .manga__name, .manga-mobile__name")!!.text()
         url = mangaUrl
-        description = buildString {
-            document
-                .selectFirst(".manga__description")
-                ?.text()
-                ?.also { append(it) }
+        description = document.selectFirst(".manga__description")?.text()
+        rating = SManga.Rating.of(document.selectFirst(".manga__rating")?.text()?.toDoubleOrNull(), max = 10)
+        stats = SManga.Stats(
+            views = document.selectFirst(".manga__views")?.text()?.replace(" ", "")?.toLongOrNull(),
+            followers = document.selectFirst(".manga")?.attr("data-fav-count")?.toLongOrNull(),
+        )
+        altTitles = document.select(".manga__name-alt > span, .manga-mobile__name-alt > span").eachText()
 
-            document // rating%
-                .selectFirst(".manga__rating")
-                ?.text()
-                ?.toDoubleOrNull()
-                ?.let { it / 10.0 }
-                ?.also {
-                    if (isNotEmpty()) append("\n\n")
-                    append(String.format(Locale.forLanguageTag("ru"), "Рейтинг: %.0f%%", it * 100))
-                }
-
-            document // views
-                .selectFirst(".manga__views")
-                ?.text()
-                ?.replace(" ", "")
-                ?.toIntOrNull()
-                ?.also {
-                    if (isNotEmpty()) append("\n\n")
-                    append(String.format(Locale.forLanguageTag("ru"), "Просмотров: %,d", it))
-                }
-
-            document // favorites
-                .selectFirst(".manga")
-                ?.attr("data-fav-count")
-                ?.takeIf { it.isNotEmpty() }
-                ?.toIntOrNull()
-                ?.also {
-                    if (isNotEmpty()) append("\n\n")
-                    append(String.format(Locale.forLanguageTag("ru"), "Избранное: %,d", it))
-                }
-
-            document // alternative names
-                .select(".manga__name-alt > span, .manga-mobile__name-alt > span")
-                .eachText()
-                .takeIf { it.isNotEmpty() }
-                ?.also {
-                    if (isNotEmpty()) append("\n\n")
-                    append("Альтернативные названия:\n")
-                    append(it.joinToString("\n") { altName -> "• $altName" })
-                }
-        }
-
-        genre = buildList {
+        genres = buildList {
             addAll(document.select(".manga__middle-links > a:not(:last-child)").eachText())
             addAll(document.select(".manga-mobile__info > a:not(:last-child)").eachText())
             addAll(document.select(".tags > .tags__item").eachText())
-        }.takeIf { it.isNotEmpty() }?.joinToString()
+        }
 
         status = document
             .select(".manga__middle-links > a:last-child, .manga-mobile__info > a:last-child")
             .text()
             .parseStatus()
 
-        thumbnail_url = document
+        thumbnailUrl = document
             .selectFirst(".manga__img img, img.manga-mobile__image")
             ?.absUrl("src")
     }
@@ -348,9 +315,11 @@ abstract class MangaBuff :
     private fun chapterFromElement(element: Element) = SChapter.create().apply {
         setUrlWithoutDomain(element.absUrl("href"))
         name = element.select(".chapters__volume, .chapters__value, .chapters__name").text()
-        date_upload = dateFormat.tryParseDate(element.selectFirst(".chapters__add-date")?.text())
-        chapter_number = element.select(".chapters__value").text()
-            .substringAfter(" ").toFloatOrNull() ?: -1f
+        dateUpload = dateFormat.tryParseDate(element.selectFirst(".chapters__add-date")?.text())
+        volume = element.select(".chapters__volume").text()
+            .substringAfter(" ").toIntOrNull()
+        number = element.select(".chapters__value").text()
+            .substringAfter(" ").toDoubleOrNull() ?: Double.NaN
     }
 
     // ============================== Pages ======================================
@@ -403,12 +372,12 @@ abstract class MangaBuff :
         return FilterList(filters)
     }
 
-    private fun String.parseStatus(): Int = when (this.lowercase()) {
-        "завершен" -> SManga.COMPLETED
-        "продолжается" -> SManga.ONGOING
-        "заморожен" -> SManga.ON_HIATUS
-        "заброшен" -> SManga.CANCELLED
-        else -> SManga.UNKNOWN
+    private fun String.parseStatus(): SManga.Status = when (this.lowercase()) {
+        "завершен" -> SManga.Status.COMPLETED
+        "продолжается" -> SManga.Status.ONGOING
+        "заморожен" -> SManga.Status.ON_HIATUS
+        "заброшен" -> SManga.Status.DROPPED
+        else -> SManga.Status.UNKNOWN
     }
 
     private fun Element.imgAttr(): String = when {

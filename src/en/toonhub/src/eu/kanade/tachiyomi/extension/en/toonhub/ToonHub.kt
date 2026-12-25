@@ -4,15 +4,15 @@ import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.extractNextJs
 import keiyoushi.utils.firstInstance
@@ -30,9 +30,9 @@ abstract class ToonHub :
     private val preferences by getPreferencesLazy()
 
     // Each list of the site holds all its comics on one page
-    override suspend fun getPopularManga(page: Int) = getComics("/popular/")
+    override suspend fun getPopularMangaList(page: Int) = getComics("/popular/")
 
-    override suspend fun getLatestUpdates(page: Int) = getComics("/new/")
+    override suspend fun getLatestMangaList(page: Int) = getComics("/new/")
 
     // The site has no search: its comics are filtered by title
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
@@ -53,7 +53,7 @@ abstract class ToonHub :
         return getComic(slug).toSManga()
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -82,7 +82,7 @@ abstract class ToonHub :
         SwitchPreferenceCompat(screen.context).apply {
             key = PREF_HIDE_LOCKED
             title = "Hide locked episodes"
-            summary = "Locked episodes (🔒) need a VIP membership or coins on the site."
+            summary = "Locked episodes need a VIP membership or coins on the site."
             setDefaultValue(false)
         }.also(screen::addPreference)
     }

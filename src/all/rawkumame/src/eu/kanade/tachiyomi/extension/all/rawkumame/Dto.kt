@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.all.rawkumame
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.Serializable
 import kotlin.time.Instant
@@ -15,7 +16,7 @@ class SeriesCardDto(
     fun toSManga(baseUrl: String) = SManga.create().apply {
         url = slug
         title = this@SeriesCardDto.title
-        thumbnail_url = cover?.let { baseUrl + it }
+        thumbnailUrl = cover?.let { baseUrl + it }
     }
 }
 
@@ -36,25 +37,20 @@ class SeriesDto(
     fun toSMangaDetails(baseUrl: String) = SManga.create().apply {
         url = slug
         title = this@SeriesDto.title
-        thumbnail_url = cover?.let { baseUrl + it }
+        thumbnailUrl = cover?.let { baseUrl + it }
         author = this@SeriesDto.author
         artist = this@SeriesDto.artist
-        genre = (genres + listOfNotNull(type?.replaceFirstChar { it.uppercase() })).joinToString()
+        genres = (this@SeriesDto.genres + listOfNotNull(type?.replaceFirstChar { it.uppercase() }))
+        originalLanguage = comicTypeLanguage(type)
         status = when (this@SeriesDto.status) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "cancelled" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "cancelled" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
-        description = buildString {
-            synopsis?.let { append(it) }
-            if (altTitles.isNotEmpty()) {
-                if (isNotEmpty()) append("\n\n")
-                append("Alternative titles:\n")
-                append(altTitles.joinToString("\n") { "• $it" })
-            }
-        }
+        description = synopsis
+        altTitles = this@SeriesDto.altTitles
     }
 
     fun toSChapters(lang: String) = chapters.filter { lang in it.langs }.map { it.toSChapter(slug) }
@@ -63,16 +59,16 @@ class SeriesDto(
 @Serializable
 class ChapterDto(
     private val slug: String,
-    private val number: Float,
+    private val number: Double,
     private val releasedAt: String?,
     private val translatedAt: String?,
     val langs: List<String>,
 ) {
     fun toSChapter(mangaSlug: String) = SChapter.create().apply {
         url = "$mangaSlug/$slug"
-        name = "Chapter ${number.toString().removeSuffix(".0")}"
-        chapter_number = number
-        date_upload = Instant.tryParse(translatedAt ?: releasedAt)
+        name = "Chapter ${this@ChapterDto.number.toString().removeSuffix(".0")}"
+        number = this@ChapterDto.number
+        dateUpload = Instant.tryParse(translatedAt ?: releasedAt)
     }
 }
 

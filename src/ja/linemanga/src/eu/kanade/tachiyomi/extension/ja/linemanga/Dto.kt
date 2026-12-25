@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.extension.ja.linemanga
 
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParseDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -38,7 +38,7 @@ class Item(
     fun toSManga(): SManga = SManga.create().apply {
         url = id
         title = name
-        thumbnail_url = thumbnail?.toThumbnail()
+        thumbnailUrl = thumbnail?.toThumbnail()
     }
 }
 
@@ -74,7 +74,7 @@ class Product(
 ) {
     fun toSManga(): SManga = SManga.create().apply {
         title = seriesName ?: name
-        thumbnail_url = thumbnail?.toThumbnail()
+        thumbnailUrl = thumbnail?.toThumbnail()
         author = authors?.joinToString { it.name }
         description = buildString {
             if (!caption.isNullOrBlank()) {
@@ -86,18 +86,14 @@ class Product(
             if (!periodicDescription.isNullOrBlank()) {
                 append("\n\n$periodicDescription")
             }
-            if (!publisherName.isNullOrBlank()) {
-                append("\n\nPublisher: $publisherName")
-            }
-            if (isRestricted18 == true) {
-                append("\n\n18+")
-            }
         }
-        genre = genreName
+        if (isRestricted18 == true) contentRating = SManga.ContentRating.Adults
+        extraInfo = listOf(SManga.ExtraInfo("Publisher", publisherName))
+        genres = listOfNotNull(genreName)
         status = when (conclusion) {
-            true -> SManga.COMPLETED
-            false -> SManga.ONGOING
-            null -> SManga.UNKNOWN
+            true -> SManga.Status.COMPLETED
+            false -> SManga.Status.ONGOING
+            null -> SManga.Status.UNKNOWN
         }
     }
 }
@@ -125,14 +121,17 @@ class Rows(
             return sellingBuyPrice > 0
         }
 
-    fun toSChapter(): SChapter = SChapter.create().apply {
-        val lock = if (isLocked) "🔒 " else ""
-        val chapterName = if (seriesName != null) this@Rows.name.replace(seriesName, "").trim() else this@Rows.name
-        url = id
-        name = lock + chapterName
-        // The site counts volumes from zero.
-        chapter_number = volume + 1f
-        date_upload = dateFormat.tryParseDate(permitStart, JST)
+    fun toSChapter(isBundled: Boolean): SChapter {
+        // The site counts from zero, and a periodic title's rows are episodes rather than volumes.
+        val position = volume + 1
+        return SChapter(
+            url = id,
+            name = if (seriesName != null) name.replace(seriesName, "").trim() else name,
+            volume = position.takeIf { isBundled },
+            number = if (isBundled) Double.NaN else position.toDouble(),
+            dateUpload = dateFormat.tryParseDate(permitStart, JST),
+            contentAccess = if (isLocked) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open,
+        )
     }
 }
 

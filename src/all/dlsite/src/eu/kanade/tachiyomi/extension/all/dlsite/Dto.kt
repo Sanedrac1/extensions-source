@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.extension.all.dlsite
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.UpdateStrategy
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.UpdateStrategy
 import keiyoushi.utils.MarkdownDescription
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParseDateTime
@@ -78,45 +78,47 @@ class ProductDto(
         val credits = (creaters as? JsonObject)?.parseAs<CreditsDto>() ?: CreditsDto()
         url = workno
         title = workName
-        thumbnail_url = imageMain?.url?.let { baseUrl.toHttpUrl().resolve(it) }?.toString()
+        thumbnailUrl = imageMain?.url?.let { baseUrl.toHttpUrl().resolve(it) }?.toString()
         author = (credits.createdBy.map { it.name } + credits.scenarioBy.map { it.name } + this@ProductDto.author.orEmpty().map { it.name })
             .distinct()
             .joinToString()
             .ifEmpty { makerName }
         artist = credits.illustBy.joinToString { it.name }.ifEmpty { null }
-        genre = buildList {
+        genres = buildList {
             workTypeString?.let(::add)
             bookType?.name?.let(::add)
-            addAll(genres.map { it.name })
+            addAll(this@ProductDto.genres.map { it.name })
             if (options.orEmpty().split('#').any { it in DLsite.AI_OPTIONS }) add("AI Generated")
-        }.joinToString().ifEmpty { null }
+        }
         description = description(null, workUrl)
-        status = SManga.COMPLETED
-        update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
+        val counts = (rateCountDetail as? JsonObject)?.parseAs<Map<Int, Int>>().orEmpty()
+        val votes = counts.values.sum()
+        val rating = if (votes > 0) counts.entries.sumOf { it.key * it.value } / votes.toDouble() else null
+        this.rating = SManga.Rating.of(rating, max = 5, votes = votes)
+        val event = (workOptions as? JsonObject)?.parseAs<Map<String, WorkOptionDto>>()?.values
+            ?.firstOrNull { it.category == "event" }
+            ?.let { it.nameEn?.ifEmpty { null } ?: it.name }
+        extraInfo = listOf(
+            // Doujin works (RJ) have a circle, books (BJ) a publisher
+            SManga.ExtraInfo(if (workno.startsWith("BJ")) "Publisher" else "Circle", makerName),
+            SManga.ExtraInfo("Label", labelName),
+            SManga.ExtraInfo("Series", seriesName),
+            SManga.ExtraInfo("Event", event),
+            SManga.ExtraInfo("Pages", pageNumber),
+        )
+        status = SManga.Status.COMPLETED
+        updateStrategy = UpdateStrategy.ONLY_FETCH_ONCE
         memo = buildJsonObject { put("site", siteId) }
     }
 
     fun description(page: Element?, workUrl: (String) -> String): String? {
-        val counts = (rateCountDetail as? JsonObject)?.parseAs<Map<Int, Int>>().orEmpty()
-        val votes = counts.values.sum()
-        val rating = if (votes > 0) counts.entries.sumOf { it.key * it.value } / votes.toDouble() else null
-        val event = (workOptions as? JsonObject)?.parseAs<Map<String, WorkOptionDto>>()?.values
-            ?.firstOrNull { it.category == "event" }
-            ?.let { it.nameEn?.ifEmpty { null } ?: it.name }
         val editions = when (languageEditions) {
             is JsonArray -> languageEditions.parseAs<List<EditionDto>>()
             is JsonObject -> languageEditions.parseAs<Map<String, EditionDto>>().values
             else -> emptyList()
         }.filter { it.workno != workno }.map { it.label to workUrl(it.workno) }
         return MarkdownDescription.Builder()
-            .rating(rating, max = 5, votes = votes)
             .apply { if (page != null) description(page) else description(intro) }
-            // Doujin works (RJ) have a circle, books (BJ) a publisher
-            .field(if (workno.startsWith("BJ")) "Publisher" else "Circle", makerName)
-            .field("Label", labelName)
-            .field("Series", seriesName)
-            .field("Event", event)
-            .field("Pages", pageNumber)
             .links(editions, label = "Editions")
             .build()
     }
@@ -127,7 +129,7 @@ class ProductDto(
         return SChapter.create().apply {
             url = "/free/$workno"
             name = "Free"
-            date_upload = DATE_FORMAT.tryParseDateTime(term.start)
+            dateUpload = DATE_FORMAT.tryParseDateTime(term.start)
             memo = buildJsonObject {
                 put("type", DLsite.FREE)
                 put("workno", workno)
@@ -142,7 +144,7 @@ class ProductDto(
         return SChapter.create().apply {
             url = "/sample/$workno"
             name = "Sample"
-            date_upload = date
+            dateUpload = date
             memo = buildJsonObject {
                 put("type", if (sampleType == "epub") DLsite.BOOK_SAMPLE else DLsite.IMAGE_SAMPLE)
                 put("workno", workno)
@@ -253,7 +255,7 @@ class LibraryWorkDto(
     fun toSManga(locale: String) = SManga.create().apply {
         url = workno
         title = this@LibraryWorkDto.title(locale)
-        thumbnail_url = images?.main
+        thumbnailUrl = images?.main
     }
 }
 

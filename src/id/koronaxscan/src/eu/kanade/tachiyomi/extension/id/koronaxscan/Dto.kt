@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.id.koronaxscan
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -43,22 +43,17 @@ class MangaDto(
     fun toSManga() = SManga.create().apply {
         url = slug
         title = this@MangaDto.title
-        thumbnail_url = coverImageUrl?.toImageUrl()
+        thumbnailUrl = coverImageUrl?.toImageUrl()
         author = this@MangaDto.author?.trim()?.takeIf { it.isNotEmpty() }
         artist = this@MangaDto.artist?.trim()?.takeIf { it.isNotEmpty() }
-        description = buildString {
-            this@MangaDto.description?.trim()?.takeIf { it.isNotEmpty() }?.let(::append)
-            titleAlt?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                if (isNotEmpty()) append("\n\n")
-                append("Alternative title:\n- ").append(it)
-            }
-        }
-        genre = (listOfNotNull(type) + genres.map { it.name }).joinToString()
+        description = this@MangaDto.description
+        altTitles = listOfNotNull(titleAlt)
+        genres = (listOfNotNull(type) + this@MangaDto.genres.map { it.name })
         status = when (this@MangaDto.status?.lowercase()) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
     }
 }
@@ -70,16 +65,17 @@ class GenreDto(
 
 @Serializable
 class ChapterDto(
-    @SerialName("chapter_number") private val chapterNumber: Float,
+    @SerialName("chapter_number") private val chapterNumber: Double,
     private val isPremium: Boolean = false,
     val createdAt: String,
 ) {
     fun toSChapter(slug: String) = SChapter.create().apply {
-        val number = chapterNumber.toString().removeSuffix(".0")
-        url = "$slug/$number"
-        name = if (isPremium) "🔒 Chapter $number" else "Chapter $number"
-        chapter_number = chapterNumber
-        date_upload = Instant.tryParse(createdAt)
+        val numberString = this@ChapterDto.chapterNumber.toString().removeSuffix(".0")
+        url = "$slug/$numberString"
+        name = "Chapter $numberString"
+        if (isPremium) contentAccess = SChapter.ContentAccess.Locked
+        number = this@ChapterDto.chapterNumber
+        dateUpload = Instant.tryParse(createdAt)
     }
 }
 

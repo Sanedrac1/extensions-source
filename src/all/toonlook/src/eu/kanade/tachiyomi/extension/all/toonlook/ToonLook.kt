@@ -2,21 +2,22 @@ package eu.kanade.tachiyomi.extension.all.toonlook
 
 import android.util.Base64
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.attrOrNull
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.textOrNull
 import keiyoushi.utils.toJsonElement
+import keiyoushi.utils.toMangaLanguage
 import keiyoushi.utils.tryParseDate
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
@@ -36,9 +37,9 @@ abstract class ToonLook : KeiSource() {
 
     override fun OkHttpClient.Builder.configureClient() = addInterceptor(ScrambleInterceptor())
 
-    override suspend fun getPopularManga(page: Int) = getSearchMangaList(page, "", FilterList(SortFilter.POPULAR))
+    override suspend fun getPopularMangaList(page: Int) = getSearchMangaList(page, "", FilterList(SortFilter.POPULAR))
 
-    override suspend fun getLatestUpdates(page: Int) = getSearchMangaList(page, "", FilterList(SortFilter.LATEST))
+    override suspend fun getLatestMangaList(page: Int) = getSearchMangaList(page, "", FilterList(SortFilter.LATEST))
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val url = baseUrl.toHttpUrl().newBuilder().apply {
@@ -82,7 +83,7 @@ abstract class ToonLook : KeiSource() {
         return SManga.create().apply {
             url = href.toHttpUrl().pathSegments.last { it.isNotEmpty() }
             title = link.text()
-            thumbnail_url = element.selectFirst("img.manga-item__img-inner")?.absUrl("src")
+            thumbnailUrl = element.selectFirst("img.manga-item__img-inner")?.absUrl("src")
         }
     }
 
@@ -107,7 +108,7 @@ abstract class ToonLook : KeiSource() {
         }.build().toString()
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -130,31 +131,25 @@ abstract class ToonLook : KeiSource() {
     private fun parseMangaDetails(document: Document, slug: String): SManga = SManga.create().apply {
         url = slug
         title = document.selectFirst(".manga-titles h1")!!.text()
-        thumbnail_url = document.selectFirst("img[src*='/img/cover/']")?.absUrl("src")
+        thumbnailUrl = document.selectFirst("img[src*='/img/cover/']")?.absUrl("src")
 
-        description = buildString {
-            document.selectFirst(".manga-desc__content")?.text()?.let { append(it) }
+        description = document.selectFirst(".manga-desc__content")?.text()
+        altTitles = document.selectFirst(".manga-titles h2")?.textOrNull()?.split(", ").orEmpty()
 
-            document.selectFirst(".manga-titles h2")?.textOrNull()?.let {
-                if (isNotEmpty()) {
-                    appendLine()
-                    appendLine()
-                }
-                appendLine("Alternative Titles:")
-                it.split(", ").forEach { title -> appendLine("- $title") }
-            }
-        }
-
-        genre = document.select(".manga-genres a").joinToString { it.text() }.ifEmpty { null }
+        genres = document.select(".manga-genres a").map { it.text() }
         author = document.select("div.items-start a[rel=tag][href*='/manga-author/'] > span:first-child").joinToString { it.text() }.ifEmpty { null }
         artist = document.select("div.items-start a[rel=tag][href*='/artist/'] > span:first-child").joinToString { it.text() }.ifEmpty { null }
 
         status = when (document.selectFirst(".manga-status[data-status]")?.attr("data-status")?.lowercase()) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "dropped" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "dropped" -> SManga.Status.DROPPED
+            else -> SManga.Status.UNKNOWN
+        }
+
+        if (lang == "all") {
+            language = document.select("a.chapter-item").flatMap { it.attr("data-langs").split(" ") }.filter { it.isNotEmpty() }.toMangaLanguage()
         }
 
         val relatedMangas = document.select("#relatedMangaSection .manga-item")
@@ -189,7 +184,7 @@ abstract class ToonLook : KeiSource() {
         return SChapter.create().apply {
             url = "$chapterSlug?lang=$chapterLang"
             this.name = name
-            date_upload = chapterDateFormat.tryParseDate(element.selectFirst(".chapter-item__date")?.text())
+            dateUpload = chapterDateFormat.tryParseDate(element.selectFirst(".chapter-item__date")?.text())
         }
     }
 
@@ -213,7 +208,7 @@ abstract class ToonLook : KeiSource() {
 
     override val supportsRelatedMangas = true
 
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> = manga.memo["relatedMangas"]
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> = manga.memo["relatedMangas"]
         ?.parseAs<List<RelatedMangaDto>>()
         ?.map { it.toSManga() }
         .orEmpty()

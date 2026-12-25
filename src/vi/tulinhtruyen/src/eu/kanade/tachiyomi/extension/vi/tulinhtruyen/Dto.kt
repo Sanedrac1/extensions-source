@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.vi.tulinhtruyen
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.Serializable
 import kotlin.time.Instant
@@ -33,35 +33,31 @@ class MangaDto(
     fun toSManga(apiUrl: String): SManga = SManga.create().apply {
         url = "/manga/$id"
         title = attributes.title.preferred()
-        thumbnail_url = coverFileName(apiUrl, id)
+        thumbnailUrl = coverFileName(apiUrl, id)
     }
 
     fun toSManga(apiUrl: String, existingUrl: String): SManga = SManga.create().apply {
         url = existingUrl
         title = attributes.title.preferred()
-        description = buildString {
-            val altNames = attributes.altTitles
-                .map { it.preferred() }
-                .filter { it.isNotBlank() }
-                .distinct()
-            if (altNames.isNotEmpty()) {
-                append("Tên khác: ")
-                append(altNames.joinToString("; "))
-                append("\n\n")
-            }
-            append(attributes.description?.preferred().orEmpty())
-        }.trim().ifEmpty { null }
-        thumbnail_url = coverFileName(apiUrl, id)
-        genre = attributes.tags.mapNotNull { it.attributes.name["en"] ?: it.attributes.name["vi"] }
-            .joinToString()
+        description = attributes.description?.preferred()
+        altTitles = attributes.altTitles.map { it.preferred() }
+        thumbnailUrl = coverFileName(apiUrl, id)
+        genres = attributes.tags.mapNotNull { it.attributes.name["en"] ?: it.attributes.name["vi"] }
+        originalLanguage = when (val code = attributes.originalLanguage) {
+            null, "" -> null
+            "zh-hk" -> "zh-HK"
+            "pt-br" -> "pt-BR"
+            "es-la" -> "es-419"
+            else -> code
+        }
         author = relationships.names("author")
         artist = relationships.names("artist")
         status = when (attributes.status) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "cancelled" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "cancelled" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
     }
 
@@ -84,6 +80,7 @@ class MangaAttributes(
     val altTitles: List<Map<String, String>> = emptyList(),
     val description: Map<String, String>? = null,
     val status: String? = null,
+    val originalLanguage: String?,
     val tags: List<TagDto> = emptyList(),
 )
 
@@ -138,17 +135,17 @@ class ChapterDto(
 ) {
     fun toSChapter(): SChapter = SChapter.create().apply {
         url = "/at-home/server/$id"
-        val number = attributes.chapter?.takeIf { it.isNotBlank() && it != "null" }
+        val numberString = attributes.chapter?.takeIf { it.isNotBlank() && it != "null" }
         val chapterTitle = attributes.title?.takeIf { it.isNotBlank() && it != "null" }
         name = when {
-            number != null && chapterTitle != null -> "Chương $number: $chapterTitle"
-            number != null -> "Chương $number"
+            numberString != null && chapterTitle != null -> "Chương $numberString: $chapterTitle"
+            numberString != null -> "Chương $numberString"
             chapterTitle != null -> chapterTitle
             else -> "Chương"
         }
-        chapter_number = number?.toFloatOrNull() ?: -1f
-        date_upload = Instant.tryParse(attributes.publishAt)
-        scanlator = uploaderName()
+        number = numberString?.toDoubleOrNull() ?: Double.NaN
+        dateUpload = Instant.tryParse(attributes.publishAt)
+        scanlators = listOfNotNull(uploaderName())
     }
 
     private fun uploaderName(): String? {

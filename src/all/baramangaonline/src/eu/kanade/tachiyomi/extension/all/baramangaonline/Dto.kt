@@ -1,9 +1,9 @@
 package eu.kanade.tachiyomi.extension.all.baramangaonline
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.UpdateStrategy
-import keiyoushi.utils.MarkdownDescription
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.UpdateStrategy
+import keiyoushi.utils.toMangaLanguage
 import keiyoushi.utils.tryParseDateTime
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -21,7 +21,7 @@ class PostDto(
     fun toSManga() = SManga.create().apply {
         url = id.toString()
         title = this@PostDto.title.text()
-        thumbnail_url = yoastHead?.cover()
+        thumbnailUrl = yoastHead?.cover()
     }
 }
 
@@ -42,19 +42,18 @@ class PostDetailsDto(
         url = id.toString()
         title = this@PostDetailsDto.title.text()
         author = creators.joinToString { it.name() }.ifEmpty { null }
-        genre = types.joinToString { it.name() }.ifEmpty { null }
-        description = MarkdownDescription.Builder()
-            .field("Language", languages.map { it.name() })
-            .build()
-        thumbnail_url = yoastHead?.cover()
-        status = SManga.COMPLETED
-        update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
+        genres = types.map { it.name() }
+        extraInfo = listOf(SManga.ExtraInfo("Language", languages.map { it.name() }))
+        language = languages.mapNotNull { LANGUAGE_TAGS[it.id] }.toMangaLanguage()
+        thumbnailUrl = yoastHead?.cover()
+        status = SManga.Status.COMPLETED
+        updateStrategy = UpdateStrategy.ONLY_FETCH_ONCE
     }
 
     fun toSChapter() = SChapter.create().apply {
         url = id.toString()
         name = "Chapter"
-        date_upload = DateTimeFormatter.ISO_LOCAL_DATE_TIME.tryParseDateTime(dateGmt, ZoneOffset.UTC)
+        dateUpload = DateTimeFormatter.ISO_LOCAL_DATE_TIME.tryParseDateTime(dateGmt, ZoneOffset.UTC)
     }
 }
 

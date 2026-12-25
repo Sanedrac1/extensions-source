@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Lector Hentai"
-    versionCode = 3
+    versionCode = 4
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         baseUrl = "https://lectorhentai.com"

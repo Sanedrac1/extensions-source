@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.pt.onereader
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import keiyoushi.utils.tryParseDateTime
 import kotlinx.serialization.Serializable
@@ -61,36 +62,25 @@ internal class WorkDto(
     fun toSManga(): SManga = SManga.create().apply {
         url = id
         title = this@WorkDto.title
-        thumbnail_url = coverUrl
+        thumbnailUrl = coverUrl
         author = this@WorkDto.author?.takeIf(String::isNotBlank)
         artist = this@WorkDto.artist?.takeIf(String::isNotBlank)
-        genre = (listOfNotNull(format) + genres.orEmpty()).distinct().joinToString().ifEmpty { null }
+        genres = (listOfNotNull(format) + this@WorkDto.genres.orEmpty()).distinct()
+        originalLanguage = comicTypeLanguage(format)
         status = this@WorkDto.status.toStatus()
-        description = buildDescription()
+        description = synopsis
+        altTitles = listOfNotNull(originalName, englishTitle, nativeTitle)
+        extraInfo = listOf(
+            SManga.ExtraInfo("País de origem", originCountry),
+            SManga.ExtraInfo("Ano", releaseYear?.toString()),
+            SManga.ExtraInfo("Editora", publisher?.name),
+        )
+        externalLinks = listOfNotNull(
+            publisher?.workUrl?.let { SManga.ExternalLink(publisher.name?.takeIf(String::isNotBlank) ?: it, it) },
+        )
     }
 
     private val format get() = (contentType ?: type)?.takeIf(String::isNotBlank)
-
-    private fun buildDescription(): String? {
-        val facts = listOfNotNull(
-            originCountry?.takeIf(String::isNotBlank),
-            releaseYear?.toString(),
-            publisher?.name?.takeIf(String::isNotBlank),
-        ).joinToString(" · ")
-        val altTitles = listOfNotNull(originalName, englishTitle, nativeTitle)
-            .filter { it.isNotBlank() && !it.equals(title, ignoreCase = true) }
-            .distinct()
-            .joinToString("\n") { "- $it" }
-            .takeIf(String::isNotEmpty)
-            ?.let { "**Títulos alternativos:**\n$it" }
-
-        val link = publisher?.workUrl?.takeIf(String::isNotBlank)?.let { "**Links:**\n- [${publisher.name?.takeIf(String::isNotBlank) ?: it}]($it)" }
-
-        return listOf(facts, synopsis.orEmpty(), altTitles.orEmpty(), link.orEmpty())
-            .filter(String::isNotBlank)
-            .joinToString("\n\n")
-            .ifEmpty { null }
-    }
 }
 
 @Serializable
@@ -117,12 +107,12 @@ internal class ChapterDto(
             put("locked", accessLocked)
         }
         name = buildString {
-            if (accessLocked) append("🔒 ")
             append(chapterName)
             title?.takeIf { it.isNotBlank() && it != chapterName }?.let { append(": ", it) }
         }
-        chapter_number = number.toFloat()
-        date_upload = postedAt.toChapterDate()
+        contentAccess = if (accessLocked) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
+        number = this@ChapterDto.number
+        dateUpload = postedAt.toChapterDate()
     }
 }
 
@@ -179,12 +169,12 @@ internal class ErrorDto(
     val code: String? = null,
 )
 
-private fun String?.toStatus(): Int = when (this?.trim()?.lowercase(Locale.ROOT)) {
-    "em lançamento", "lançando" -> SManga.ONGOING
-    "completo" -> SManga.COMPLETED
-    "hiatus", "hiato" -> SManga.ON_HIATUS
-    "cancelado" -> SManga.CANCELLED
-    else -> SManga.UNKNOWN
+private fun String?.toStatus(): SManga.Status = when (this?.trim()?.lowercase(Locale.ROOT)) {
+    "em lançamento", "lançando" -> SManga.Status.ONGOING
+    "completo" -> SManga.Status.COMPLETED
+    "hiatus", "hiato" -> SManga.Status.ON_HIATUS
+    "cancelado" -> SManga.Status.CANCELLED
+    else -> SManga.Status.UNKNOWN
 }
 
 private fun String?.toChapterDate(): Long = when {

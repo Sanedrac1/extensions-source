@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Niadd"
-    versionCode = 4
+    versionCode = 8
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     val subdomains = mapOf(
         "pt-BR" to "br",

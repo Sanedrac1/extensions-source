@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.ja.kisslove
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.toMarkdown
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -47,10 +48,11 @@ class Manga(
         title = this@Manga.name
         artist = this@Manga.artists
         author = this@Manga.authors
-        description = "${Jsoup.parse(this@Manga.description).text()}\n\n$otherName"
-        thumbnail_url = this@Manga.cover
-        genre = this@Manga.genres?.split(",")?.joinToString { it.trim() }
-        status = if (mStatus == 1) SManga.COMPLETED else SManga.ONGOING
+        description = Jsoup.parse(this@Manga.description).toMarkdown()
+        altTitles = listOf(otherName)
+        thumbnailUrl = this@Manga.cover
+        genres = this@Manga.genres?.split(",")?.map { it.trim() }.orEmpty()
+        status = if (mStatus == 1) SManga.Status.COMPLETED else SManga.Status.ONGOING
     }
 }
 
@@ -82,10 +84,11 @@ class MangaEntry(
         title = this@MangaEntry.name
         artist = this@MangaEntry.artists
         author = this@MangaEntry.authors
-        description = "${Jsoup.parse(this@MangaEntry.description).text()}\n\n$otherName"
-        thumbnail_url = this@MangaEntry.cover
-        genre = this@MangaEntry.genres?.joinToString { it.trim() }
-        status = if (mStatus == 1) SManga.COMPLETED else SManga.ONGOING
+        description = Jsoup.parse(this@MangaEntry.description).toMarkdown()
+        altTitles = listOf(otherName)
+        thumbnailUrl = this@MangaEntry.cover
+        genres = this@MangaEntry.genres?.map { it.trim() }.orEmpty()
+        status = if (mStatus == 1) SManga.Status.COMPLETED else SManga.Status.ONGOING
     }
 }
 
@@ -105,7 +108,8 @@ class Chapter(
     fun toSChapter(slug: String) = SChapter.create().apply {
         url = "$id/$slug-chapter-$chapter"
         name = this@Chapter.name?.takeIf { it.isNotBlank() } ?: "Chapter $chapter"
-        date_upload = Instant.tryParse(lastUpdate)
+        number = chapter
+        dateUpload = Instant.tryParse(lastUpdate)
     }
 }
 

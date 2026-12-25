@@ -1,21 +1,19 @@
 package eu.kanade.tachiyomi.extension.all.gocomics
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.extractNextJs
 import keiyoushi.utils.parseAs
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -34,10 +32,10 @@ abstract class GoComics : KeiSource() {
     // The site's CDN answers 429 for minutes past about 20 requests a minute; images are on other hosts
     override fun OkHttpClient.Builder.configureClient(): OkHttpClient.Builder = rateLimit(permits = 15, period = 1.minutes) { it.host == baseUrl.toHttpUrl().host }
 
-    override suspend fun getPopularManga(page: Int): MangasPage = MangasPage(fetchFeatures().map { it.toSManga() }, false)
+    override suspend fun getPopularMangaList(page: Int): MangasPage = MangasPage(fetchFeatures().map { it.toSManga() }, false)
 
     // The comics with a strip out today
-    override suspend fun getLatestUpdates(page: Int): MangasPage = MangasPage(fetchFeatures().filter { it.updatedToday }.map { it.toSManga() }, false)
+    override suspend fun getLatestMangaList(page: Int): MangasPage = MangasPage(fetchFeatures().filter { it.updatedToday }.map { it.toSManga() }, false)
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage = MangasPage(fetchFeatures().filter { it.matches(query.trim()) }.map { it.toSManga() }, false)
 
@@ -47,16 +45,15 @@ abstract class GoComics : KeiSource() {
         return fetchFeatures().firstOrNull { it.slug == slug }?.toSManga()
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate = coroutineScope {
-        val details = async { if (fetchDetails) getDetails(manga) else manga }
-        val chapterList = async { if (fetchChapters) getStrips(manga) else chapters }
-        SMangaUpdate(details.await(), chapterList.await())
-    }
+    ): SMangaUpdate = SMangaUpdate(
+        manga = { if (fetchDetails) getDetails(manga) else manga },
+        chapters = { if (fetchChapters) getStrips(manga) else chapters },
+    )
 
     private suspend fun getDetails(manga: SManga): SManga {
         val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
@@ -87,8 +84,8 @@ abstract class GoComics : KeiSource() {
                     this.url = "${manga.url}/${date.format(PATH_DATE)}"
                     name = date.format(chapterName)
                     // Scaled down, so that days without a strip don't count as missing chapters
-                    chapter_number = date.toEpochDay() / 100_000f
-                    date_upload = date.atStartOfDay(SITE_ZONE).toInstant().toEpochMilli()
+                    chapterNumber = date.toEpochDay() / 100_000f
+                    dateUpload = date.atStartOfDay(SITE_ZONE).toInstant().toEpochMilli()
                 }
             }
     }

@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.ja.sokuyomi
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -81,7 +81,7 @@ class Node(
     fun toSManga(cdnUrl: String) = SManga.create().apply {
         url = slug
         title = name
-        thumbnail_url = "$cdnUrl/${titleCover?.key}"
+        thumbnailUrl = "$cdnUrl/${titleCover?.key}"
     }
 }
 
@@ -115,33 +115,16 @@ class GetTitle(
     fun toSManga(cdnUrl: String) = SManga.create().apply {
         title = name
         author = authors?.joinToString { it.name }
-        description = buildString {
-            this@GetTitle.description?.let { append(it) }
-
-            val altTitles = listOfNotNull(
-                nameHiragana?.takeIf { it.isNotEmpty() },
-                nameKatakana?.takeIf { it.isNotEmpty() },
-            )
-
-            if (altTitles.isNotEmpty()) {
-                append("\n\nAlternative Titles:\n")
-                append(altTitles.joinToString("\n") { "- $it" })
-            }
-
-            label?.publisher?.name?.takeIf { it.isNotEmpty() }?.let {
-                append("\n\nPublisher: $it")
-            }
-
-            if (isAdult == true) {
-                append("\n\n18+")
-            }
-        }
-        genre = buildList {
+        description = this@GetTitle.description
+        if (isAdult == true) contentRating = SManga.ContentRating.Adults
+        altTitles = listOfNotNull(nameHiragana, nameKatakana)
+        extraInfo = listOf(SManga.ExtraInfo("Publisher", label?.publisher?.name))
+        genres = buildList {
             this@GetTitle.genre?.name?.let { add(it) }
             tags?.mapTo(this) { it.name }
-        }.joinToString()
-        status = if (isFinished == true) SManga.COMPLETED else SManga.ONGOING
-        thumbnail_url = "$cdnUrl/${titleCover?.originKey}"
+        }
+        status = if (isFinished == true) SManga.Status.COMPLETED else SManga.Status.ONGOING
+        thumbnailUrl = "$cdnUrl/${titleCover?.originKey}"
     }
 }
 
@@ -182,7 +165,7 @@ class ChapterEdge(
 
 @Serializable
 class ChapterNode(
-    @JsonNames("volume_number", "chapter_number") private val number: Float?,
+    @JsonNames("volume_number", "chapter_number") private val number: Double?,
     private val name: String,
     @SerialName("consumption_coin") private val consumptionCoin: Int?,
     @SerialName("opend_at") private val opendAt: String?,
@@ -195,11 +178,15 @@ class ChapterNode(
         get() = consumptionCoin != 0 && isPurchase != true && (campaignCoin?.consumptionCoin != 0 || isAvailableForSale != true)
 
     fun toSChapter(type: String) = SChapter.create().apply {
-        val lock = if (isLocked) "🔒 " else ""
         url = slug
-        name = lock + this@ChapterNode.name
-        date_upload = Instant.tryParse(opendAt)
-        chapter_number = number ?: -1f
+        name = this@ChapterNode.name
+        contentAccess = if (isLocked) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
+        dateUpload = Instant.tryParse(opendAt)
+        if (type == "volume") {
+            volume = this@ChapterNode.number?.toInt()
+        } else {
+            number = this@ChapterNode.number ?: Double.NaN
+        }
         memo = buildJsonObject {
             put("type", type)
         }

@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.extension.vi.mimi
 
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -36,31 +36,25 @@ class MangaDto(
 ) {
     fun toSManga() = SManga.create().apply {
         title = this@MangaDto.title
-        thumbnail_url = coverUrl
+        thumbnailUrl = coverUrl
         url = "$id"
-        description = buildString {
-            appendIfNotEmpty("Tên khác", differentNames)
-            appendIfNotEmpty("Parody", parodies.map { it.name.trim() })
-            appendIfNotEmpty("Nhân vật", characters.map { it.name.trim() })
-            appendIfNotEmpty("Code author", authors.map { it.id.toString().trim() })
-            append("Code manga: $id\n\n")
-            append(this@MangaDto.description)
-        }
+        description = this@MangaDto.description
+        altTitles = differentNames
+        extraInfo = listOf(
+            SManga.ExtraInfo("Parody", parodies.map { it.name }),
+            SManga.ExtraInfo("Nhân vật", characters.map { it.name }),
+            SManga.ExtraInfo("Code author", authors.map { it.id.toString() }),
+            SManga.ExtraInfo("Code manga", "$id"),
+        )
         author = authors.joinToString { it.name }
-        genre = genres.joinToString { it.name }
-        status = SManga.UNKNOWN
+        genres = this@MangaDto.genres.map { it.name }
+        status = SManga.Status.UNKNOWN
         initialized = true
     }
     fun toSMangaBasic() = SManga.create().apply {
         title = this@MangaDto.title
-        thumbnail_url = coverUrl
+        thumbnailUrl = coverUrl
         url = "$id"
-    }
-}
-
-private fun StringBuilder.appendIfNotEmpty(label: String, list: List<String>) {
-    if (list.isNotEmpty()) {
-        append("$label: ${list.joinToString()}\n\n")
     }
 }
 
@@ -87,8 +81,8 @@ class ChapterDto(
     fun toSChapter(mangaId: String): SChapter = SChapter.create().apply {
         url = "$mangaId/$id"
         name = title?.takeIf { it.isNotBlank() } ?: "Chapter $order"
-        chapter_number = order.toFloat()
-        date_upload = dateFormat.tryParse(createdAt)
+        number = order.toDouble()
+        dateUpload = dateFormat.tryParse(createdAt)
     }
 }
 

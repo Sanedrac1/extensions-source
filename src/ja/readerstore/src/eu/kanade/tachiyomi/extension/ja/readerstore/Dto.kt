@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.ja.readerstore
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.toMarkdown
 import keiyoushi.utils.tryParseDateTime
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -36,7 +37,7 @@ class Doc(
     fun toSManga() = SManga.create().apply {
         url = iid
         title = nameSu
-        thumbnail_url = (thumbnailSm?.firstOrNull() ?: firstThumbnailS)?.let { raw ->
+        thumbnailUrl = (thumbnailSm?.firstOrNull() ?: firstThumbnailS)?.let { raw ->
             raw.substringBefore(",") + SIZES.firstOrNull { it in raw }
         }
     }
@@ -57,15 +58,15 @@ class MangaResponseItem(
     fun toSManga(baseUrl: String) = SManga.create().apply {
         title = this@MangaResponseItem.title.titleNm
         author = authors?.joinToString { it.authorNm }
-        description = buildString {
-            detail.titleExplanationLong?.let { append(Jsoup.parseBodyFragment(it).text()) }
-            detail.magazineNm?.let { append("\n\nMagazine: $it") }
-            detail.labelNm?.let { append("\n\nLabel: $it") }
-            detail.publisherNm?.let { append("\n\nPublisher: $it") }
-            if (detail.adultLevel == 1) append("\n\nRating: 18+")
-        }
-        genre = floor?.genres?.joinToString { it.genreNm }
-        thumbnail_url = baseUrl + (detail.rsThumbnailLL ?: detail.rsThumbnailL ?: detail.rsThumbnailM ?: detail.rsThumbnailS)
+        description = detail.titleExplanationLong?.let { Jsoup.parseBodyFragment(it).toMarkdown() }
+        if (detail.adultLevel == 1) contentRating = SManga.ContentRating.Adults
+        extraInfo = listOf(
+            SManga.ExtraInfo("Magazine", detail.magazineNm),
+            SManga.ExtraInfo("Label", detail.labelNm),
+            SManga.ExtraInfo("Publisher", detail.publisherNm),
+        )
+        genres = floor?.genres?.map { it.genreNm }.orEmpty()
+        thumbnailUrl = baseUrl + (detail.rsThumbnailLL ?: detail.rsThumbnailL ?: detail.rsThumbnailM ?: detail.rsThumbnailS)
     }
 
     val isLocked: Boolean
@@ -75,12 +76,12 @@ class MangaResponseItem(
         get() = price?.priceIncludeTax != 0 && browserView?.isBrowseSample == true && detail.paidVersionAid == null
 
     fun toSChapter(): SChapter = SChapter.create().apply {
-        val lock = if (isLocked) "🔒 " else ""
-        val preview = if (isPreview) "🔒 (Preview) " else ""
+        val preview = if (isPreview) "(Preview) " else ""
         url = aid
-        name = lock + preview + detail.contentsNm
-        date_upload = dateFormat.tryParseDateTime(detail.originalPublicDt)
-        chapter_number = title.titleIndexSeqNo?.toFloat() ?: -1f
+        name = preview + detail.contentsNm
+        contentAccess = if (isLocked || isPreview) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
+        dateUpload = dateFormat.tryParseDateTime(detail.originalPublicDt)
+        volume = title.titleIndexSeqNo
         memo = buildJsonObject {
             put("isSample", isPreview)
         }

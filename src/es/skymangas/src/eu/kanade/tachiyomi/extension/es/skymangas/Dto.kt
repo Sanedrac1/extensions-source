@@ -1,13 +1,12 @@
 package eu.kanade.tachiyomi.extension.es.skymangas
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import java.util.Locale
 import kotlin.time.Instant
 
 @Serializable
@@ -36,7 +35,7 @@ class MangaItem(
     fun toSManga() = SManga.create().apply {
         url = slug
         title = this@MangaItem.title
-        thumbnail_url = coverUrl?.let(::imageUrl)
+        thumbnailUrl = coverUrl?.let(::imageUrl)
         statusId?.let { status = parseStatus(it) }
         memo = buildJsonObject { put(MEMO_ID, id) }
     }
@@ -67,28 +66,20 @@ class MangaDetails(
         title = this@MangaDetails.title
         author = this@MangaDetails.author?.trim()?.ifEmpty { null }
         artist = this@MangaDetails.artist?.trim()?.ifEmpty { null }
-        thumbnail_url = coverUrl?.let(::imageUrl)
+        thumbnailUrl = coverUrl?.let(::imageUrl)
         status = parseStatus(statusId)
-        genre = (listOfNotNull(originationName, DEMOGRAPHICS[demographicId]) + genres.map { it.name } + tags.map { it.name })
+        genres = (listOfNotNull(originationName, DEMOGRAPHICS[demographicId]) + this@MangaDetails.genres.map { it.name } + tags.map { it.name })
             .distinct()
-            .joinToString()
-            .ifEmpty { null }
-        description = buildString {
-            val info = listOfNotNull(
-                if (ratingCount > 0) "★ ${String.format(Locale.ROOT, "%.1f", ratingAvg)} ($ratingCount)" else null,
-                yearRelease?.toString(),
-            )
-            if (info.isNotEmpty()) append(info.joinToString(" · "), "\n\n")
-            synopsis?.trim()?.takeIf { it.isNotEmpty() }?.let { append(it, "\n\n") }
-            val altTitles = (listOfNotNull(titleOriginal) + titleAlt?.split('\n').orEmpty())
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && it != title }
-                .distinct()
-            if (altTitles.isNotEmpty()) {
-                append("**Títulos alternativos:**\n")
-                altTitles.forEach { append("- ", it, "\n") }
-            }
-        }.trim().ifEmpty { null }
+        originalLanguage = when (originationName?.lowercase()) {
+            "manga", "jp" -> "ja"
+            "manhwa", "kr" -> "ko"
+            "manhua", "cn" -> "zh"
+            else -> null
+        }
+        description = synopsis?.trim()
+        altTitles = listOfNotNull(titleOriginal) + titleAlt?.split('\n').orEmpty()
+        rating = SManga.Rating.of(ratingAvg, max = 5, votes = ratingCount).takeIf { ratingCount > 0 }
+        extraInfo = listOf(SManga.ExtraInfo("Año", yearRelease?.toString()))
         memo = buildJsonObject { put(MEMO_ID, id) }
     }
 }
@@ -107,15 +98,15 @@ class ChapterItem(
     private val groupNames: String?,
 ) {
     fun toSChapter(mangaSlug: String) = SChapter.create().apply {
-        val number = chapterNumber.toString().removeSuffix(".0")
-        url = "$mangaSlug/$number"
+        val numberString = this@ChapterItem.chapterNumber.toString().removeSuffix(".0")
+        url = "$mangaSlug/$numberString"
         name = buildString {
-            append("Capítulo ", number)
+            append("Capítulo ", numberString)
             title?.trim()?.takeIf { it.isNotEmpty() }?.let { append(": ", it) }
         }
-        chapter_number = chapterNumber.toFloat()
-        scanlator = groupNames?.trim()?.ifEmpty { null }
-        date_upload = Instant.tryParse(publishedAt)
+        number = this@ChapterItem.chapterNumber
+        scanlators = listOfNotNull(groupNames?.trim()?.ifEmpty { null })
+        dateUpload = Instant.tryParse(publishedAt)
     }
 }
 
@@ -142,11 +133,11 @@ class FilterData(
 fun imageUrl(path: String): String = API_ROOT.resolve(path)!!.toString()
 
 private fun parseStatus(statusId: Int) = when (statusId) {
-    1 -> SManga.ONGOING
-    2 -> SManga.COMPLETED
-    3 -> SManga.ON_HIATUS
-    4 -> SManga.CANCELLED
-    else -> SManga.UNKNOWN
+    1 -> SManga.Status.ONGOING
+    2 -> SManga.Status.COMPLETED
+    3 -> SManga.Status.ON_HIATUS
+    4 -> SManga.Status.CANCELLED
+    else -> SManga.Status.UNKNOWN
 }
 
 private val DEMOGRAPHICS = mapOf(

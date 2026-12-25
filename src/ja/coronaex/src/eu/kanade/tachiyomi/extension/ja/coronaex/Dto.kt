@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.ja.coronaex
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -23,7 +23,7 @@ class TitleResources(
     fun toSManga(): SManga = SManga.create().apply {
         url = id
         title = this@TitleResources.title
-        thumbnail_url = coverImageUrl
+        thumbnailUrl = coverImageUrl
     }
 }
 
@@ -47,14 +47,11 @@ class TitleDetails(
             if (!copyright.isNullOrBlank()) {
                 append("\n\n$copyright")
             }
-
-            if (!altTitle.isNullOrBlank()) {
-                append("\n\nAlternative Title: ", altTitle)
-            }
         }
+        altTitles = listOfNotNull(altTitle)
 
-        genre = genres?.joinToString { it.name }
-        thumbnail_url = coverImageUrl
+        genres = this@TitleDetails.genres?.map { it.name }.orEmpty()
+        thumbnailUrl = coverImageUrl
     }
 }
 
@@ -88,14 +85,10 @@ class ChapterResources(
 
     fun toSChapter(): SChapter = SChapter.create().apply {
         url = id
-        name = if (isLocked) {
-            "\uD83D\uDCB3 $title"
-        } else {
-            title
-        }
-
-        chapter_number = episodeOrder.toFloat()
-        date_upload = Instant.tryParse(publishedAt)
+        name = title
+        contentAccess = if (isLocked) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
+        number = episodeOrder.toDouble()
+        dateUpload = Instant.tryParse(publishedAt)
     }
 }
 

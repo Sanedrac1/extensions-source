@@ -1,9 +1,8 @@
 package eu.kanade.tachiyomi.extension.es.hmanga
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.UpdateStrategy
-import keiyoushi.utils.MarkdownDescription
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.UpdateStrategy
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParseDateTime
 import kotlinx.serialization.SerialName
@@ -26,25 +25,23 @@ class Post(
     fun toSManga() = SManga.create().apply {
         url = "/$slug/"
         title = Parser.unescapeEntities(this@Post.title.rendered, false)
-        thumbnail_url = embedded?.featuredMedia?.firstOrNull()?.sourceUrl
+        thumbnailUrl = embedded?.featuredMedia?.firstOrNull()?.sourceUrl
     }
 
     fun toSMangaDetails() = toSManga().apply {
         val terms = embedded?.terms.orEmpty().flatten()
         fun names(taxonomy: String) = terms.filter { it.taxonomy == taxonomy }.map { Parser.unescapeEntities(it.name, false) }
         author = names("post_tag").joinToString().ifEmpty { null }
-        genre = names("category").joinToString().ifEmpty { null }
-        description = MarkdownDescription.Builder()
-            .field("Serie", names("series"))
-            .build()
-        status = SManga.COMPLETED
-        update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
+        genres = names("category")
+        extraInfo = listOf(SManga.ExtraInfo("Serie", names("series")))
+        status = SManga.Status.COMPLETED
+        updateStrategy = UpdateStrategy.ONLY_FETCH_ONCE
     }
 
     fun toSChapter() = SChapter.create().apply {
         url = "/$slug/"
         name = "Capítulo"
-        date_upload = dateFormat.tryParseDateTime(dateGmt, ZoneOffset.UTC)
+        dateUpload = dateFormat.tryParseDateTime(dateGmt, ZoneOffset.UTC)
     }
 
     // The reader takes its pages from a script in the post: pages=["...", ...];

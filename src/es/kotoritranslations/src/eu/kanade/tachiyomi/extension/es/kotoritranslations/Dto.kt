@@ -1,6 +1,6 @@
 package eu.kanade.tachiyomi.extension.es.kotoritranslations
 
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -21,7 +21,7 @@ class SeriesDto(
     fun toSManga(): SManga = SManga.create().apply {
         title = titulo
         url = "/serie/$id"
-        thumbnail_url = portada
+        thumbnailUrl = portada
     }
 }
 

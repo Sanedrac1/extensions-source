@@ -6,9 +6,9 @@ plugins {
 
 keiyoushi {
     name = "Duck Scans"
+    theme = "duckscans"
     versionCode = 1
     contentWarning = ContentWarning.SAFE
-    libVersion = "1.6"
 
     source {
         lang = "tr"
@@ -20,8 +20,4 @@ keiyoushi {
         host("www.duckscans.com")
         path("/seri/..*")
     }
-}
-
-dependencies {
-    implementation(project(":lib:ece"))
 }

@@ -3,14 +3,14 @@ package eu.kanade.tachiyomi.multisrc.fmreader
 import android.util.Base64
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.tryParseDate
 import kotlinx.serialization.json.JsonElement
@@ -54,7 +54,7 @@ abstract class FMReader : KeiSource() {
 
     protected open fun popularMangaUrl(page: Int) = "$baseUrl/$requestPath?listType=pagination&page=$page&$popularSort&sort_type=DESC"
 
-    override suspend fun getPopularManga(page: Int) = popularMangaParse(client.get(popularMangaUrl(page), Fetch.DOCUMENT).asJsoup())
+    override suspend fun getPopularMangaList(page: Int) = popularMangaParse(client.get(popularMangaUrl(page), Fetch.DOCUMENT).asJsoup())
 
     protected open fun searchMangaUrl(page: Int, query: String, filters: FilterList): HttpUrl {
         val url = "$baseUrl/$requestPath?".toHttpUrl().newBuilder()
@@ -100,7 +100,7 @@ abstract class FMReader : KeiSource() {
 
     protected open fun latestUpdatesUrl(page: Int) = "$baseUrl/$requestPath?listType=pagination&page=$page&sort=last_update&sort_type=DESC"
 
-    override suspend fun getLatestUpdates(page: Int) = popularMangaParse(client.get(latestUpdatesUrl(page), Fetch.DOCUMENT).asJsoup())
+    override suspend fun getLatestMangaList(page: Int) = popularMangaParse(client.get(latestUpdatesUrl(page), Fetch.DOCUMENT).asJsoup())
 
     open fun popularMangaParse(document: Document): MangasPage {
         val mangas = document.select(popularMangaSelector()).map { popularMangaFromElement(it) }
@@ -130,7 +130,7 @@ abstract class FMReader : KeiSource() {
             setUrlWithoutDomain(it.attr("abs:href"))
             title = it.text()
         }
-        thumbnail_url = element.select("img, .thumb-wrapper .img-in-ratio").imgAttr()
+        thumbnailUrl = element.select("img, .thumb-wrapper .img-in-ratio").imgAttr()
     }
 
     open fun latestUpdatesFromElement(element: Element): SManga = popularMangaFromElement(element)
@@ -161,7 +161,7 @@ abstract class FMReader : KeiSource() {
 
     protected open fun parseMangaTitle(document: Document): String? = document.selectFirst(".manga-info h1, .manga-info h3")?.text()
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -181,7 +181,6 @@ abstract class FMReader : KeiSource() {
     open val mangaDetailsSelectorThumbnail = "img.thumbnail"
 
     open val altNameSelector = "li:contains(Other names)"
-    open val altName = "Alternative Name" // the alt name already contains ": " eg. ": alt name1, alt name2"
 
     open fun mangaDetailsParse(document: Document): SManga {
         val infoElement = document.select(infoElementSelector).first()!!
@@ -190,25 +189,20 @@ abstract class FMReader : KeiSource() {
             author = infoElement.select(mangaDetailsSelectorAuthor).eachText().filter {
                 it.equals("Updating", true).not()
             }.joinToString().takeIf { it.isNotBlank() }
-            genre = infoElement.select(mangaDetailsSelectorGenre).joinToString { it.text() }
+            genres = infoElement.select(mangaDetailsSelectorGenre).map { it.text() }
             status = parseStatus(infoElement.select(mangaDetailsSelectorStatus).first()?.text())
             description = document.select(mangaDetailsSelectorDescription).text().trim()
-            thumbnail_url = infoElement.select(mangaDetailsSelectorThumbnail).imgAttr()
-
-            // add alternative name to manga description
-            infoElement.select(altNameSelector).firstOrNull()?.ownText()?.let {
-                if (it.isBlank().not() && it.contains("Updating", true).not()) {
-                    description = when {
-                        description.isNullOrBlank() -> altName + it
-                        else -> description + "\n\n$altName" + it
-                    }
-                }
-            }
+            thumbnailUrl = infoElement.select(mangaDetailsSelectorThumbnail).imgAttr()
+            altTitles = infoElement.selectFirst(altNameSelector)?.ownText()
+                ?.takeUnless { it.contains("Updating", true) }
+                ?.removePrefix(":")
+                ?.split(",")
+                .orEmpty()
         }
     }
 
     // languages: en, vi, tr
-    fun parseStatus(status: String?): Int {
+    fun parseStatus(status: String?): SManga.Status {
         val completedWords = setOf(
             "completed",
             "complete",
@@ -219,13 +213,14 @@ abstract class FMReader : KeiSource() {
         val ongoingWords = setOf(
             "ongoing", "on going", "updating", "incomplete",
             "chưa hoàn thành", "đang cập nhật", "Đang tiến hành",
-            "devam ediyor", "Çevirisi Bırakıldı", "Çevirisi Yok",
+            "devam ediyor", "Çevirisi Yok",
         )
         return when {
-            status == null -> SManga.UNKNOWN
-            completedWords.any { it.equals(status, ignoreCase = true) } -> SManga.COMPLETED
-            ongoingWords.any { it.equals(status, ignoreCase = true) } -> SManga.ONGOING
-            else -> SManga.UNKNOWN
+            status == null -> SManga.Status.UNKNOWN
+            completedWords.any { it.equals(status, ignoreCase = true) } -> SManga.Status.COMPLETED
+            ongoingWords.any { it.equals(status, ignoreCase = true) } -> SManga.Status.ONGOING
+            status.equals("Çevirisi Bırakıldı", ignoreCase = true) -> SManga.Status.DROPPED
+            else -> SManga.Status.UNKNOWN
         }
     }
 
@@ -258,7 +253,7 @@ abstract class FMReader : KeiSource() {
                 name = element.attr(chapterNameAttrSelector).substringAfter("$mangaTitle ")
             }
         }
-        date_upload = element.select(chapterTimeSelector).let { dateElement ->
+        dateUpload = element.select(chapterTimeSelector).let { dateElement ->
             if (dateElement.hasText()) {
                 parseRelativeDate(dateElement.text()).takeIf { it != 0L } ?: parseAbsoluteDate(dateElement.text())
             } else {

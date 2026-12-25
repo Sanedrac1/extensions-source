@@ -1,8 +1,9 @@
 package eu.kanade.tachiyomi.extension.tr.mikrokosmosfansub
 
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParseDate
 import kotlinx.serialization.Serializable
 import java.time.ZoneId
@@ -34,15 +35,16 @@ class SeriesDto(
     fun toSManga() = SManga.create().apply {
         url = slug
         title = this@SeriesDto.title
-        thumbnail_url = coverImage
+        thumbnailUrl = coverImage
         description = synopsis
         author = this@SeriesDto.author
         artist = this@SeriesDto.artist
-        genre = (listOf(type) + genres).joinToString()
+        genres = (listOf(type) + this@SeriesDto.genres)
+        originalLanguage = comicTypeLanguage(type)
         status = when (this@SeriesDto.status) {
-            "Devam Ediyor" -> SManga.ONGOING
-            "Tamamlandı" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "Devam Ediyor" -> SManga.Status.ONGOING
+            "Tamamlandı" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
     }
 }
@@ -55,7 +57,7 @@ class ChapterListDto(
 @Serializable
 class ChapterDto(
     val id: String,
-    val number: Float,
+    val number: Double,
     val publishedDate: String? = null,
     private val title: String,
     private val images: List<String> = emptyList(),
@@ -63,8 +65,8 @@ class ChapterDto(
     fun toSChapter(slug: String) = SChapter.create().apply {
         url = "$slug/$id"
         name = title
-        chapter_number = number
-        date_upload = dateFormat.tryParseDate(publishedDate, zone)
+        number = this@ChapterDto.number
+        dateUpload = dateFormat.tryParseDate(publishedDate, zone)
     }
 
     fun toPages() = images.mapIndexed { index, url -> Page(index, imageUrl = url) }

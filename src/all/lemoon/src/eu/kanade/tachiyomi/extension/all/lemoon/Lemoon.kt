@@ -1,21 +1,19 @@
 package eu.kanade.tachiyomi.extension.all.lemoon
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getBooleanOrNull
 import keiyoushi.utils.parseAs
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonElement
 import okhttp3.Headers
 import okhttp3.HttpUrl
@@ -30,16 +28,16 @@ abstract class Lemoon : KeiSource() {
             .set("app-version", "2.0.0")
             .build()
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getComics(comicListUrl(), page)
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getComics(comicListUrl(), page)
 
     // The site's "New Releases" collection, on a single page
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val document = client.get("$baseUrl/collections/$NEW_RELEASES_COLLECTION", Fetch.DOCUMENT).asJsoup()
         val mangas = document.select("section[aria-labelledby=collection-heading] a[href*='/series/']").map { card ->
             SManga.create().apply {
                 url = card.absUrl("href").toHttpUrl().pathSegments.last().substringBefore('-')
                 title = card.selectFirst("h2")!!.text()
-                thumbnail_url = card.selectFirst("img")?.absUrl("src")?.let { ORIGINAL_COVER_REGEX.find(it)?.value }
+                thumbnailUrl = card.selectFirst("img")?.absUrl("src")?.let { ORIGINAL_COVER_REGEX.find(it)?.value }
             }
         }
         return MangasPage(mangas, false)
@@ -67,21 +65,20 @@ abstract class Lemoon : KeiSource() {
         if (index == -1) return null
         val id = url.pathSegments.getOrNull(index + 1)?.substringBefore('-')?.takeIf(String::isNotEmpty) ?: return null
         val manga = SManga.create().apply { this.url = id }
-        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga
+        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga()
     }
 
     override fun getMangaUrl(manga: SManga): String = "$baseUrl/series/${manga.url}"
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate = coroutineScope {
-        val details = if (fetchDetails) async { getDetails(manga.url) } else null
-        val episodes = if (fetchChapters) async { getEpisodes(manga.url) } else null
-        SMangaUpdate(details?.await() ?: manga, episodes?.await() ?: chapters)
-    }
+    ): SMangaUpdate = SMangaUpdate(
+        manga = { if (fetchDetails) getDetails(manga.url) else manga },
+        chapters = { if (fetchChapters) getEpisodes(manga.url) else chapters },
+    )
 
     private suspend fun getDetails(id: String): SManga = client.get("$API_URL/comic/$id", apiHeaders, Fetch.XHR).parseAs<ComicDetailsDto>().toSManga()
 

@@ -1,9 +1,10 @@
 package eu.kanade.tachiyomi.extension.ar.mangaar
 
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.MarkdownDescription
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -33,7 +34,7 @@ class MangaDto(
     fun toSManga(baseUrl: HttpUrl) = SManga.create().apply {
         url = id.toString()
         title = this@MangaDto.title
-        thumbnail_url = coverUrl?.let { baseUrl.resolve(it)?.toString() }
+        thumbnailUrl = coverUrl?.let { baseUrl.resolve(it)?.toString() }
     }
 }
 
@@ -49,7 +50,7 @@ class RecentChapterDto(
     fun toSManga(baseUrl: HttpUrl) = SManga.create().apply {
         url = mangaId.toString()
         title = mangaTitle
-        thumbnail_url = coverUrl?.let { baseUrl.resolve(it)?.toString() }
+        thumbnailUrl = coverUrl?.let { baseUrl.resolve(it)?.toString() }
     }
 }
 
@@ -70,25 +71,24 @@ class MangaDetailsDto(
     fun toSManga(baseUrl: HttpUrl) = SManga.create().apply {
         url = id.toString()
         title = this@MangaDetailsDto.title
-        thumbnail_url = coverUrl?.let { baseUrl.resolve(it)?.toString() }
+        thumbnailUrl = coverUrl?.let { baseUrl.resolve(it)?.toString() }
         author = this@MangaDetailsDto.author?.takeIf { it.isNotBlank() }
         artist = this@MangaDetailsDto.artist?.takeIf { it.isNotBlank() }
-        genre = (listOfNotNull(TYPE_LABELS[type]) + genre.orEmpty().split(',').map { it.trim() })
+        genres = (listOfNotNull(TYPE_LABELS[type]) + genre.orEmpty().split(',').map { it.trim() })
             .filter { it.isNotEmpty() }
             .distinct()
-            .joinToString()
-            .ifEmpty { null }
+        originalLanguage = comicTypeLanguage(type)
         status = when (this@MangaDetailsDto.status) {
-            "مستمر" -> SManga.ONGOING
-            "مكتمل" -> SManga.COMPLETED
-            "متوقف" -> SManga.ON_HIATUS
-            "ملغي" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "مستمر" -> SManga.Status.ONGOING
+            "مكتمل" -> SManga.Status.COMPLETED
+            "متوقف" -> SManga.Status.ON_HIATUS
+            "ملغي" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
+        altTitles = listOfNotNull(titleEn)
         description = MarkdownDescription.Builder()
             .info(year?.toString())
             .description(this@MangaDetailsDto.description)
-            .altTitles(listOfNotNull(titleEn))
             .build()
     }
 }
@@ -101,28 +101,30 @@ class ChapterListDto(private val chapters: List<ChapterDto>) {
 @Serializable
 class ChapterDto(
     private val id: Int,
-    @SerialName("episode_number") val episodeNumber: Float,
+    @SerialName("episode_number") val episodeNumber: Double,
     @SerialName("mangadex_chapter_id") private val mangadexChapterId: String? = null,
     private val title: String? = null,
     @SerialName("publish_date") private val publishDate: String? = null,
     @SerialName("badge_type") private val badgeType: String? = null,
 ) {
     fun toSChapter(mangaId: String) = SChapter.create().apply {
-        val number = episodeNumber.toString().removeSuffix(".0")
-        val subtitle = title?.takeUnless { it.isBlank() || it == "الفصل $number" }
+        val numberString = episodeNumber.toString().removeSuffix(".0")
+        val subtitle = title?.takeUnless { it.isBlank() || it == "الفصل $numberString" }
         url = id.toString()
-        name = if (subtitle == null) "الفصل $number" else "الفصل $number - $subtitle"
-        chapter_number = episodeNumber
-        date_upload = Instant.tryParse(publishDate)
+        name = if (subtitle == null) "الفصل $numberString" else "الفصل $numberString - $subtitle"
+        number = episodeNumber
+        dateUpload = Instant.tryParse(publishDate)
         // The site's own Arabic translations, Arabic chapters from MangaDex, and English ones from MangaDex
-        scanlator = when (badgeType) {
-            "translated" -> "مترجم"
-            "arabic" -> "عربي"
-            else -> "إنجليزي"
-        }
+        scanlators = listOf(
+            when (badgeType) {
+                "translated" -> "مترجم"
+                "arabic" -> "عربي"
+                else -> "إنجليزي"
+            },
+        )
         memo = buildJsonObject {
             put("manga", mangaId)
-            put("number", number)
+            put("number", numberString)
             if (badgeType != "translated") mangadexChapterId?.let { put("mangadex", it) }
         }
     }

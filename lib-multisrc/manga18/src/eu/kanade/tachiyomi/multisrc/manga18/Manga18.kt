@@ -3,14 +3,14 @@ package eu.kanade.tachiyomi.multisrc.manga18
 import android.util.Base64
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
@@ -26,7 +26,7 @@ import java.util.Locale
 
 abstract class Manga18 : KeiSource() {
 
-    override suspend fun getPopularManga(page: Int) = popularMangaParse(client.get("$baseUrl/list-manga/$page?order_by=views", Fetch.DOCUMENT).asJsoup())
+    override suspend fun getPopularMangaList(page: Int) = popularMangaParse(client.get("$baseUrl/list-manga/$page?order_by=views", Fetch.DOCUMENT).asJsoup())
 
     protected open fun popularMangaParse(document: Document): MangasPage {
         val entries = document.select(popularMangaSelector()).map(::popularMangaFromElement)
@@ -41,10 +41,10 @@ abstract class Manga18 : KeiSource() {
     protected open fun popularMangaFromElement(element: Element) = SManga.create().apply {
         setUrlWithoutDomain(element.selectFirst("a")!!.absUrl("href"))
         title = element.selectFirst("div.mg_info > div.mg_name a")!!.text()
-        thumbnail_url = element.selectFirst("img")?.absUrl("src")
+        thumbnailUrl = element.selectFirst("img")?.absUrl("src")
     }
 
-    override suspend fun getLatestUpdates(page: Int) = popularMangaParse(client.get("$baseUrl/list-manga/$page", Fetch.DOCUMENT).asJsoup())
+    override suspend fun getLatestMangaList(page: Int) = popularMangaParse(client.get("$baseUrl/list-manga/$page", Fetch.DOCUMENT).asJsoup())
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val url = baseUrl.toHttpUrl().newBuilder().apply {
@@ -102,7 +102,7 @@ abstract class Manga18 : KeiSource() {
     }
 
     // Details and chapters come from the same page
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -126,30 +126,17 @@ abstract class Manga18 : KeiSource() {
         val info = document.selectFirst(infoElementSelector)!!
 
         title = document.select(titleSelector).text()
-        description = buildString {
-            document.select(descriptionSelector)
-                .eachText().onEach {
-                    append(it)
-                    append("\n\n")
-                }
-
-            info.selectFirst(altNameSelector)
-                ?.text()
-                ?.takeIf { it != "Updating" && it.isNotEmpty() }
-                ?.let {
-                    append("Alternative Names:\n")
-                    append(it)
-                }
-        }
+        description = document.select(descriptionSelector).eachText().joinToString("\n\n")
+        altTitles = listOfNotNull(info.selectFirst(altNameSelector)?.text()?.takeIf { it != "Updating" })
         status = when (info.select(statusSelector).text()) {
-            "On Going" -> SManga.ONGOING
-            "Completed" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "On Going" -> SManga.Status.ONGOING
+            "Completed" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
         author = info.selectFirst(authorSelector)?.text()?.takeIf { it != "Updating" }
         artist = info.selectFirst(artistSelector)?.text()?.takeIf { it != "Updating" }
-        genre = info.select(genreSelector).eachText().joinToString()
-        thumbnail_url = document.selectFirst(thumbnailSelector)?.absUrl("src")
+        genres = info.select(genreSelector).eachText()
+        thumbnailUrl = document.selectFirst(thumbnailSelector)?.absUrl("src")
     }
 
     protected open fun chapterListSelector() = "div.chapter_box .item"
@@ -161,7 +148,7 @@ abstract class Manga18 : KeiSource() {
             setUrlWithoutDomain(absUrl("href"))
             name = text()
         }
-        date_upload = dateFormat.tryParseDate(element.selectFirst("p")?.text())
+        dateUpload = dateFormat.tryParseDate(element.selectFirst("p")?.text())
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {

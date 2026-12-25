@@ -1,8 +1,9 @@
 package eu.kanade.tachiyomi.extension.tr.sleptmanga
 
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.Serializable
 import kotlin.time.Instant
@@ -21,20 +22,21 @@ class SeriesDto(
         title = name
         this.description = this@SeriesDto.description
         cover?.takeIf { it.isNotEmpty() }?.let {
-            thumbnail_url = if (it.startsWith("http")) it else baseUrl + it
+            thumbnailUrl = if (it.startsWith("http")) it else baseUrl + it
         }
         this.status = when (this@SeriesDto.status) {
-            "Devam Ediyor" -> SManga.ONGOING
-            "Tamamlandı" -> SManga.COMPLETED
-            "Ara Verildi" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "Devam Ediyor" -> SManga.Status.ONGOING
+            "Tamamlandı" -> SManga.Status.COMPLETED
+            "Ara Verildi" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
-        genre = genres.joinToString()
+        genres = this@SeriesDto.genres
+        originalLanguage = comicTypeLanguage(manga.url.substringAfter('/').substringBefore('/'))
         author = owner?.username
         initialized = true
     }
 
-    fun toSChapterList(encodedPath: String): List<SChapter> = chapters.map { it.toSChapter(encodedPath) }.sortedByDescending { it.chapter_number }
+    fun toSChapterList(encodedPath: String): List<SChapter> = chapters.map { it.toSChapter(encodedPath) }.sortedByDescending { it.number!! }
 }
 
 @Serializable
@@ -44,17 +46,17 @@ class OwnerDto(
 
 @Serializable
 class ChapterDto(
-    private val number: Float,
+    private val number: Double,
     private val chapterTitle: String? = null,
     private val createdAt: String? = null,
 ) {
     fun toSChapter(encodedPath: String) = SChapter.create().apply {
-        val numStr = number.toString().removeSuffix(".0")
+        val numStr = this@ChapterDto.number.toString().removeSuffix(".0")
         url = "$encodedPath/$numStr"
         name = chapterTitle?.takeIf { it.isNotBlank() && it != $$"$undefined" }
             ?: "Bölüm $numStr"
-        chapter_number = number
-        date_upload = Instant.tryParse(createdAt?.removePrefix($$"$D"))
+        number = this@ChapterDto.number
+        dateUpload = Instant.tryParse(createdAt?.removePrefix($$"$D"))
     }
 }
 

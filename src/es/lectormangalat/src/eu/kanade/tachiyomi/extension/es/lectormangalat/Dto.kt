@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.es.lectormangalat
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -45,27 +45,19 @@ class SeriesDto(
     fun toSManga() = SManga.create().apply {
         url = id.toString()
         title = titulo
-        thumbnail_url = portada
+        thumbnailUrl = portada
         memo = buildJsonObject { put("slug", slug) }
     }
 
     fun toSMangaDetails() = toSManga().apply {
-        genre = (listOfNotNull(tipo) + generos).joinToString()
-        description = buildString {
-            sinopsis?.let { append(it) }
-            tituloAlternativo?.takeIf(String::isNotBlank)?.let {
-                if (isNotEmpty()) append("\n\n")
-                append("Nombres alternativos: ", it)
-            }
-            grupo?.let {
-                if (isNotEmpty()) append("\n\n")
-                append("Grupo: ", it.nombre)
-            }
-        }
+        genres = (listOfNotNull(tipo) + generos)
+        description = sinopsis
+        altTitles = listOfNotNull(tituloAlternativo)
+        extraInfo = listOf(SManga.ExtraInfo("Grupo", grupo?.nombre))
         status = when (estado?.lowercase()) {
-            "en emisión" -> SManga.ONGOING
-            "finalizado" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "en emisión" -> SManga.Status.ONGOING
+            "finalizado" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
     }
 }
@@ -86,8 +78,8 @@ class ChapterDto(
             append("Capítulo ", numero.content)
             titulo?.takeIf(String::isNotBlank)?.let { append(" - ", it) }
         }
-        chapter_number = numero.content.toFloatOrNull() ?: -1f
-        date_upload = Instant.tryParse(publicadoEn)
+        number = numero.content.toDoubleOrNull() ?: Double.NaN
+        dateUpload = Instant.tryParse(publicadoEn)
         memo = buildJsonObject {
             put("series", seriesSlug)
             put("number", numero.content)

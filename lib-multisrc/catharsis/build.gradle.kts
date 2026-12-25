@@ -3,10 +3,10 @@ plugins {
 }
 
 keiyoushi {
-    baseVersionCode = 3
-    libVersion = "1.6"
+    baseVersionCode = 5
 }
 
 dependencies {
     api(project(":lib:cronet"))
+    api(project(":lib:webviewpatch"))
 }

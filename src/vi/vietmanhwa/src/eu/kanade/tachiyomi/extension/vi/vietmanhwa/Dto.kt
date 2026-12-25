@@ -1,9 +1,9 @@
 package eu.kanade.tachiyomi.extension.vi.vietmanhwa
 
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.MarkdownDescription
 import kotlinx.serialization.Serializable
 
@@ -32,7 +32,7 @@ class MangaDto(
     fun toSManga() = SManga.create().apply {
         url = slug
         title = this@MangaDto.title
-        thumbnail_url = poster
+        thumbnailUrl = poster
     }
 }
 
@@ -63,21 +63,23 @@ class MangaDetailsDto(
     fun toSManga(slug: String, genreNames: Map<String, String>) = SManga.create().apply {
         url = slug
         title = this@MangaDetailsDto.title
-        thumbnail_url = poster
+        thumbnailUrl = poster
         author = authorNames.joinToString().ifEmpty { null }
-        genre = genres.map { genreNames[it] ?: it }.joinToString().ifEmpty { null }
+        genres = this@MangaDetailsDto.genres.map { genreNames[it] ?: it }
         status = when (userStatus) {
-            0 -> SManga.ONGOING
-            1 -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            0 -> SManga.Status.ONGOING
+            1 -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
+        // Several names are joined with "|", and some just repeat the title
+        altTitles = alternateTitle?.split('|').orEmpty().filter { it.trim() != this@MangaDetailsDto.title }
+        extraInfo = listOf(
+            SManga.ExtraInfo("Doujinshi", doujinshiNames),
+            SManga.ExtraInfo("Nhân vật", characterNames),
+            SManga.ExtraInfo("Dịch giả", translatorNames),
+        )
         description = MarkdownDescription.Builder()
             .description(this@MangaDetailsDto.description)
-            .field("Doujinshi", doujinshiNames)
-            .field("Nhân vật", characterNames)
-            .field("Dịch giả", translatorNames)
-            // Several names are joined with "|", and some just repeat the title
-            .altTitles(alternateTitle?.split('|').orEmpty().filter { it.trim() != this@MangaDetailsDto.title }, "Tên khác")
             .build()
     }
 }
@@ -91,7 +93,7 @@ class ChapterDto(
     fun toSChapter(mangaSlug: String) = SChapter.create().apply {
         url = "$mangaSlug/$slug"
         name = title
-        date_upload = publishedAt ?: 0L
+        dateUpload = publishedAt ?: 0L
     }
 }
 

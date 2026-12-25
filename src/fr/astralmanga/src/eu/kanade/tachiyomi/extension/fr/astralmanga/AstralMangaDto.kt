@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.extension.fr.astralmanga
 
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -33,18 +34,19 @@ class MangaDto(
         url = "/manga/$urlId"
         title = this@MangaDto.title
 
-        thumbnail_url = cover?.image?.link
+        thumbnailUrl = cover?.image?.link
         description = this@MangaDto.description
 
         status = when (this@MangaDto.status?.uppercase()) {
-            "ON_GOING" -> SManga.ONGOING
-            "COMPLETED" -> SManga.COMPLETED
-            "CANCELLED" -> SManga.CANCELLED
-            "HIATUS" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "ON_GOING" -> SManga.Status.ONGOING
+            "COMPLETED" -> SManga.Status.COMPLETED
+            "CANCELLED" -> SManga.Status.CANCELLED
+            "HIATUS" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
 
-        genre = (listOfNotNull(type) + (genres?.map { it.name } ?: emptyList())).joinToString()
+        genres = (listOfNotNull(type) + (this@MangaDto.genres?.map { it.name } ?: emptyList()))
+        originalLanguage = comicTypeLanguage(type)
         author = authors?.joinToString { it.name }?.ifBlank { null }
         artist = artists?.joinToString { it.name }?.ifBlank { this@apply.author }
 
@@ -78,12 +80,12 @@ class NameDto(val name: String)
 @Serializable
 class RscChapterDto(
     val id: String,
-    val orderId: Float,
+    val orderId: Double,
     val publishDate: String? = null,
     val mangaId: String,
 ) {
     val orderIdString: String
-        get() = if (orderId % 1 == 0f) orderId.toInt().toString() else orderId.toString()
+        get() = if (orderId % 1 == 0.0) orderId.toInt().toString() else orderId.toString()
 }
 
 @Serializable

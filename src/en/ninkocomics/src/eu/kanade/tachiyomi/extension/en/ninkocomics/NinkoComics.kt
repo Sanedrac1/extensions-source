@@ -1,17 +1,21 @@
 package eu.kanade.tachiyomi.extension.en.ninkocomics
 
+import androidx.preference.PreferenceScreen
+import androidx.preference.SwitchPreferenceCompat
+import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstance
+import keiyoushi.utils.getPreferences
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParseDate
 import kotlinx.serialization.json.JsonElement
@@ -22,11 +26,26 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Source
-abstract class NinkoComics : KeiSource() {
+abstract class NinkoComics :
+    KeiSource(),
+    ConfigurableSource {
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getComics("popular", "", "")
+    private val preferences = getPreferences()
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getComics("latest", "", "")
+    override val imageFetch = Fetch.NONE
+
+    override fun setupPreferenceScreen(screen: PreferenceScreen) {
+        SwitchPreferenceCompat(screen.context).apply {
+            key = SHOW_LOCKED_PREF
+            title = "Show locked chapters"
+            summary = "Early access chapters that cost coins until their free day"
+            setDefaultValue(false)
+        }.also(screen::addPreference)
+    }
+
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getComics("popular", "", "")
+
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getComics("latest", "", "")
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         if (query.isBlank()) {
@@ -54,7 +73,7 @@ abstract class NinkoComics : KeiSource() {
         SManga.create().apply {
             setUrlWithoutDomain(poster.absUrl("href"))
             title = poster.selectFirst("span.line-clamp-2")!!.text()
-            thumbnail_url = poster.selectFirst("img")?.absUrl("src")
+            thumbnailUrl = poster.selectFirst("img")?.absUrl("src")
         }
     }
 
@@ -69,11 +88,11 @@ abstract class NinkoComics : KeiSource() {
             else -> return null
         }
         val manga = SManga.create().apply { this.url = path }
-        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga
+        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga()
     }
 
     // Details and chapters come from the same page
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -84,11 +103,11 @@ abstract class NinkoComics : KeiSource() {
         // Badges above the title: type, status and release day
         val badges = document.selectFirst("h1")!!.previousElementSibling()?.children()?.map { it.text() }.orEmpty()
         val status = when {
-            "Ongoing" in badges -> SManga.ONGOING
-            "Completed" in badges -> SManga.COMPLETED
-            "Hiatus" in badges -> SManga.ON_HIATUS
-            "Dropped" in badges -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "Ongoing" in badges -> SManga.Status.ONGOING
+            "Completed" in badges -> SManga.Status.COMPLETED
+            "Hiatus" in badges -> SManga.Status.ON_HIATUS
+            "Dropped" in badges -> SManga.Status.DROPPED
+            else -> SManga.Status.UNKNOWN
         }
         val details = series.toSManga(
             manga.url,
@@ -97,23 +116,31 @@ abstract class NinkoComics : KeiSource() {
             status,
         )
 
-        val chapterList = document.select("li[data-chapter-id] > a").map { link ->
+        val showLocked = preferences.getBoolean(SHOW_LOCKED_PREF, false)
+        val chapterList = document.select("li[data-chapter-id] > a").mapNotNull { link ->
+            // Early access chapters cost coins until their free day
+            val locked = link.hasAttr("data-unlock")
+            if (locked && !showLocked) return@mapNotNull null
             SChapter.create().apply {
                 setUrlWithoutDomain(link.absUrl("href"))
                 val title = link.selectFirst("span.min-w-0 > span")!!.text()
-                // Early access chapters cost coins until their free day
-                name = if (link.hasAttr("data-unlock")) "🔒 $title" else title
-                date_upload = DATE_FORMAT.tryParseDate(link.selectFirst("[data-percent-label]")?.attr("title"))
+                name = title
+                contentAccess = if (locked) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
+                dateUpload = DATE_FORMAT.tryParseDate(link.selectFirst("[data-percent-label]")?.attr("title"))
             }
         }
         return SMangaUpdate(details, chapterList)
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
-        return document.select("img[src*=/media/pages/]").mapIndexed { index, img ->
-            Page(index, imageUrl = img.absUrl("src"))
-        }
+        val chapterUrl = getChapterUrl(chapter)
+        val document = client.get(chapterUrl, Fetch.DOCUMENT).asJsoup()
+        val pagesUrl = document.selectFirst("[data-pages-url]")?.absUrl("data-pages-url")
+            ?: return emptyList()
+        return client.get(pagesUrl, Fetch.XHR.from(chapterUrl)).parseAs<PagesDto>().pages
+            .mapIndexed { index, page ->
+                Page(index, imageUrl = baseUrl.toHttpUrl().resolve(page.url)!!.toString())
+            }
     }
 
     override fun getFilterList(data: JsonElement?): FilterList = getFilters()
@@ -125,6 +152,7 @@ abstract class NinkoComics : KeiSource() {
     }
 
     companion object {
+        private const val SHOW_LOCKED_PREF = "show_locked"
         private val DATE_FORMAT = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH)
     }
 }

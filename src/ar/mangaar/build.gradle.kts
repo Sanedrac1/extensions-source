@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "MangaAR"
-    versionCode = 1
+    versionCode = 3
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     source {
         name = "مانغا عربي"

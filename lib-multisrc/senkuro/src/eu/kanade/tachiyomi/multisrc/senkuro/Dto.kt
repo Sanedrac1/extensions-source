@@ -1,6 +1,6 @@
 package eu.kanade.tachiyomi.multisrc.senkuro
 
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.Serializable
 import java.util.Locale
 
@@ -24,7 +24,7 @@ class TachiyomiSearchMangaDto(
             ?: titles?.find { it.lang == "EN" }?.content
             ?: titles?.firstOrNull()?.content ?: ""
         url = "$id,,$slug"
-        thumbnail_url = cover?.original?.url
+        thumbnailUrl = cover?.original?.url
     }
 }
 
@@ -67,30 +67,33 @@ class TachiyomiMangaDto(
             ?: titles?.find { it.lang == "EN" }?.content
             ?: titles?.firstOrNull()?.content ?: ""
         url = "$id,,$slug"
-        thumbnail_url = cover?.original?.url
+        thumbnailUrl = cover?.original?.url
 
         author = mainStaff?.filter { "STORY" in it.roles || "STORY_AND_ART" in it.roles || "ORIGINAL_CREATOR" in it.roles }?.joinToString { it.person.name }
         artist = mainStaff?.filter { "ART" in it.roles || "STORY_AND_ART" in it.roles }?.joinToString { it.person.name }
 
-        description = buildString {
-            val altName = alternativeNames?.joinToString(" / ") { it.content }
-            if (!altName.isNullOrEmpty()) {
-                append("Альтернативные названия:\n", altName, "\n\n")
-            }
-            append(localizations?.find { it.lang == "RU" }?.description.orEmpty())
-        }
+        description = localizations?.find { it.lang == "RU" }?.description
+        altTitles = alternativeNames?.map { it.content }.orEmpty()
 
         status = parseStatus(this@TachiyomiMangaDto.status)
-        genre = listOfNotNull(
+        genres = listOfNotNull(
             getTypeName(type),
-            getAgeName(rating),
+            getAgeName(this@TachiyomiMangaDto.rating),
             formats?.mapNotNull { getFormatName(it) }?.joinToString()?.takeIf { it.isNotEmpty() },
             labels?.joinToString { git -> git.titles.find { it.lang == "RU" }?.content ?: "" }?.takeIf { it.isNotEmpty() },
         ).joinToString()
             .split(",")
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .joinToString { it.replaceFirstChar { char -> if (char.isLowerCase()) char.titlecase(Locale.getDefault()) else char.toString() } }
+            .map { it.replaceFirstChar { char -> if (char.isLowerCase()) char.titlecase(Locale.getDefault()) else char.toString() } }
+        originalLanguage = when (type) {
+            "MANGA" -> "ja"
+            "MANHWA" -> "ko"
+            "MANHUA" -> "zh"
+            "OEL_MANGA" -> "en"
+            "RU_MANGA" -> "ru"
+            else -> null
+        }
     }
 }
 
@@ -154,12 +157,13 @@ class TachiyomiSearchFiltersResponseDto(val mangaTachiyomiSearchFilters: Tachiyo
 @Serializable
 class TachiyomiSearchFiltersDto(val labels: List<LabelDto>)
 
-private fun parseStatus(status: String?): Int = when (status) {
-    "FINISHED" -> SManga.COMPLETED
-    "ONGOING", "ANNOUNCE" -> SManga.ONGOING
-    "HIATUS" -> SManga.ON_HIATUS
-    "CANCELLED" -> SManga.CANCELLED
-    else -> SManga.UNKNOWN
+private fun parseStatus(status: String?): SManga.Status = when (status) {
+    "FINISHED" -> SManga.Status.COMPLETED
+    "ONGOING" -> SManga.Status.ONGOING
+    "ANNOUNCE" -> SManga.Status.UPCOMING
+    "HIATUS" -> SManga.Status.ON_HIATUS
+    "CANCELLED" -> SManga.Status.CANCELLED
+    else -> SManga.Status.UNKNOWN
 }
 
 private fun getTypeName(slug: String?) = when (slug) {

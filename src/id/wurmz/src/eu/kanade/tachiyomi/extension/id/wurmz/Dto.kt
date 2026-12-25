@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.id.wurmz
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -16,17 +16,11 @@ class MangaDetailsDto(
 ) {
     fun toSManga() = SManga.create().apply {
         title = name
-        description = buildString {
-            this@MangaDetailsDto.description?.let { append(it) }
-            alternateName?.takeIf { it.isNotBlank() }?.let {
-                if (isNotEmpty()) append("\n\n")
-                append("Nama Alternatif: ")
-                append(it)
-            }
-        }
-        thumbnail_url = image
+        description = this@MangaDetailsDto.description
+        altTitles = listOfNotNull(alternateName)
+        thumbnailUrl = image
         author = this@MangaDetailsDto.author?.name
-        genre = this@MangaDetailsDto.genre?.joinToString()
+        genres = this@MangaDetailsDto.genre.orEmpty()
         initialized = true
     }
 }
@@ -43,12 +37,12 @@ class ChapterListDto(
 @Serializable
 class ChapterDto(
     @SerialName("chapter_label") private val label: String,
-    @SerialName("chapter_sort") private val sort: Float,
+    @SerialName("chapter_sort") private val sort: Double,
 ) {
     fun toSChapter(sourceSlug: String) = SChapter.create().apply {
         url = "/detail/$sourceSlug/chapter/$label"
         name = "Chapter $label"
-        chapter_number = sort
+        number = sort
     }
 }
 

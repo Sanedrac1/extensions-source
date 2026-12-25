@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.extension.tr.otakuangel
 
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.MarkdownDescription
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParse
@@ -13,7 +13,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.float
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Response
@@ -130,23 +130,23 @@ class MangaDto(
     fun toSManga() = SManga.create().apply {
         url = uploadId.content
         title = this@MangaDto.title
-        thumbnail_url = coverUrl?.let { "$CDN_URL/$it" }
+        thumbnailUrl = coverUrl?.let { "$CDN_URL/$it" }
     }
 
     fun toSMangaDetails() = toSManga().apply {
         author = writerIllustrator?.ifBlank { null }
-        genre = categories.joinToString().ifEmpty { null }
+        genres = categories
         status = when (uploadstatus) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "cancelled" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "cancelled" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
+        altTitles = altNames
+        extraInfo = listOf(SManga.ExtraInfo("Yayın yılı", releaseYear?.toString()))
         description = MarkdownDescription.Builder()
             .description(this@MangaDto.description)
-            .field("Yayın yılı", releaseYear?.toString())
-            .altTitles(altNames, "Alternatif isimler")
             .build()
     }
 }
@@ -160,16 +160,16 @@ class ChapterDto(
     private val versions: List<VersionDto>,
 ) {
     fun toSChapters(mangaId: String): List<SChapter> {
-        val number = chapterNumber.content
-        val path = "$mangaId/$number-$chapterSlug"
+        val numberString = chapterNumber.content
+        val path = "$mangaId/$numberString-$chapterSlug"
         return versions.mapIndexed { index, version ->
             SChapter.create().apply {
                 // The reader opens the first version unless the URL names another one
                 url = if (index == 0) path else "$path?version=${version.id}"
-                name = if (chapterTitle.isNullOrBlank()) "Bölüm $number" else "Bölüm $number: $chapterTitle"
-                chapter_number = chapterNumber.float
-                scanlator = version.user?.username
-                date_upload = Instant.tryParse(createdAt)
+                name = if (chapterTitle.isNullOrBlank()) "Bölüm $numberString" else "Bölüm $numberString: $chapterTitle"
+                number = this@ChapterDto.chapterNumber.double
+                scanlators = listOfNotNull(version.user?.username)
+                dateUpload = Instant.tryParse(createdAt)
             }
         }
     }

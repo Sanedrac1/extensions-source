@@ -1,14 +1,13 @@
 package eu.kanade.tachiyomi.extension.uk.comixtopia
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.toJsonElement
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.util.Locale
 import kotlin.time.Instant
 
 private const val IMG_HOST = "https://comicbookstorage.fra1.cdn.digitaloceanspaces.com"
@@ -23,7 +22,7 @@ class TitlesList(
     fun toSManga() = SManga.create().apply {
         url = slug
         title = ukrainianName
-        thumbnail_url = "$IMG_HOST/$cover"
+        thumbnailUrl = "$IMG_HOST/$cover"
     }
 }
 
@@ -44,39 +43,34 @@ class MangaFull(
     private val votes: List<RatingDto>? = null,
     private val issues: List<ChapterDto>? = null,
 ) {
-    fun toSManga() = SManga.create().apply {
+    fun toSManga(): SManga = SManga.create().apply {
         url = slug
         title = ukrainianName
-        thumbnail_url = "$IMG_HOST/$cover"
-        description = buildString {
-            originalName?.let { append("**Оригінальна назва**: $it\n") }
-            votes?.map { it.rating }?.takeIf { it.isNotEmpty() }?.let { ratings ->
-                append("**Рейтинг**: ${String.format(Locale.ROOT, "%.2f", ratings.average())}/5 (Голосів: ${ratings.count()})\n")
-            }
-            releaseYear?.let { append("**Рік випуску**: $it\n") }
-            this@MangaFull.description?.let { append(it) }
-        }
+        thumbnailUrl = "$IMG_HOST/$cover"
+        description = this@MangaFull.description
+        altTitles = listOfNotNull(originalName)
+        rating = votes?.map { it.rating }?.takeIf { it.isNotEmpty() }?.let { SManga.Rating.of(it.average(), max = 5, votes = it.size) }
+        extraInfo = listOf(SManga.ExtraInfo("Рік випуску", releaseYear))
         author = authors?.joinToString { it.name }
         artist = publishers?.joinToString { it.name }
-        genre = buildList {
+        genres = buildList {
             ageLimit?.let { add("$it+") }
-            genres?.map { it.name }?.let { addAll(it) }
-        }.joinToString()
+            this@MangaFull.genres?.map { it.name }?.let { addAll(it) }
+        }
         status = when (this@MangaFull.status) {
-            "ongoing" -> SManga.ONGOING
-            "finished" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "finished" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
     }
 
-    fun toSChapters(mangaUrl: String) = issues?.mapNotNull { chapter ->
-        if (chapter.metadata?.state != "approved") return@mapNotNull null
+    fun toSChapters(mangaUrl: String): List<SChapter> = issues?.map { chapter ->
         SChapter.create().apply {
             url = chapter.id.toString()
             name = "Розділ #${chapter.number}"
-            chapter_number = chapter.number.toFloat()
-            date_upload = Instant.tryParse(chapter.createdAt)
-            scanlator = chapter.translator.takeIf { it.isNotBlank() }
+            number = chapter.number.toDouble()
+            dateUpload = Instant.tryParse(chapter.createdAt)
+            scanlators = listOfNotNull(chapter.translator.takeIf { it.isNotBlank() })
             memo = buildJsonObject {
                 put("pages", chapter.images.orEmpty().map { "$IMG_HOST/$it" }.toJsonElement())
                 put("mangaId", mangaUrl)
@@ -103,12 +97,6 @@ class ChapterDto(
     val translator: String,
     @SerialName("created_at") val createdAt: String,
     @SerialName("image_list") val images: List<String>? = null,
-    val metadata: MetadataDto? = null,
-)
-
-@Serializable
-class MetadataDto(
-    val state: String? = null,
 )
 
 // =========================== Filters ============================

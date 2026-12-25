@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.extension.ru.wamanga
 
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.toJsonElement
 import keiyoushi.utils.tryParse
@@ -133,7 +133,7 @@ class MangaDto(
     fun toSManga(baseUrl: String) = SManga.create().apply {
         url = "$type/$slug"
         title = this@MangaDto.title
-        thumbnail_url = coverUrl.toAbsoluteUrl(baseUrl)
+        thumbnailUrl = coverUrl.toAbsoluteUrl(baseUrl)
     }
 }
 
@@ -187,63 +187,30 @@ class MangaDetailsDto(
 ) {
     val mangaUrl get() = "$type/$slug"
 
-    fun toSManga(baseUrl: String): SManga {
-        val fullDescription = buildDescription()
-
-        return SManga.create().apply {
-            url = mangaUrl
-            title = this@MangaDetailsDto.title
-            thumbnail_url = coverUrl.toAbsoluteUrl(baseUrl)
-            author = authors.toCreditString()
-            artist = artists.toCreditString()
-            genre = genres.joinToString()
-            status = when (statusTitle?.lowercase()) {
-                "ongoing" -> SManga.ONGOING
-                "completed" -> SManga.COMPLETED
-                "paused", "on hiatus", "hiatus" -> SManga.ON_HIATUS
-                "discontinued", "cancelled", "abandoned" -> SManga.CANCELLED
-                else -> SManga.UNKNOWN
-            }
-            description = fullDescription
-        }
-    }
-
-    /**
-     * The site stores the slug among [alternateTitles], so drop it along with
-     * anything already shown as the main title. Entries are filled in by hand,
-     * so they may also carry stray whitespace or be left blank.
-     */
-    private fun cleanAlternateTitles(): List<String> {
-        val excluded = setOf(slug, title.trim())
-
-        return (alternateTitles + listOfNotNull(titleEnglish))
-            .map { it.trim() }
-            .filter { it.isNotBlank() && it !in excluded }
-            .distinct()
-    }
-
-    private fun buildDescription() = buildString {
-        if (description != null && description.isNotBlank()) {
-            append(description.trim())
-        }
-
-        val stats = listOfNotNull(
-            views?.let { "Просмотров: ${formatCount(it)}" },
-            likes?.let { "Лайков: ${formatCount(it)}" },
-            year?.let { "Год выпуска: $it" },
-            pegiRating?.takeIf { it.isNotBlank() }?.let { "Возрастное ограничение: $it" },
-        )
-        if (stats.isNotEmpty()) {
-            append("\n\n")
-            append(stats.joinToString("\n"))
-        }
-
-        val altTitles = cleanAlternateTitles()
-        if (altTitles.isNotEmpty()) {
-            append("\n\nАльтернативные названия:")
-            altTitles.forEach { append("\n• $it") }
-        }
-    }.trim()
+    fun toSManga(baseUrl: String): SManga = SManga(
+        url = mangaUrl,
+        title = this@MangaDetailsDto.title,
+        thumbnailUrl = coverUrl.toAbsoluteUrl(baseUrl),
+        author = authors.toCreditString(),
+        artist = artists.toCreditString(),
+        genres = this@MangaDetailsDto.genres,
+        status = when (statusTitle?.lowercase()) {
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "paused", "on hiatus", "hiatus" -> SManga.Status.ON_HIATUS
+            "discontinued", "cancelled" -> SManga.Status.CANCELLED
+            "abandoned" -> SManga.Status.DROPPED
+            else -> SManga.Status.UNKNOWN
+        },
+        description = this@MangaDetailsDto.description,
+        // The site stores the slug among the alternative titles
+        altTitles = (alternateTitles + listOfNotNull(titleEnglish)).filter { it.trim() != slug },
+        stats = SManga.Stats(views = views?.toLong(), likes = likes?.toLong()),
+        extraInfo = listOf(
+            SManga.ExtraInfo("Год выпуска", year?.toString()),
+            SManga.ExtraInfo("Возрастное ограничение", pegiRating),
+        ),
+    )
 }
 
 @Serializable
@@ -255,7 +222,7 @@ class RelatedMangaDto(
     fun toSManga() = SManga.create().apply {
         url = this@RelatedMangaDto.url
         title = this@RelatedMangaDto.title
-        thumbnail_url = this@RelatedMangaDto.thumbnail
+        thumbnailUrl = this@RelatedMangaDto.thumbnail
     }
 }
 
@@ -267,8 +234,8 @@ class ChapterDto(
     fun toSChapter(mangaUrl: String) = SChapter.create().apply {
         url = "$mangaUrl/${position.content}"
         name = "Глава ${position.content}"
-        chapter_number = position.content.toFloatOrNull() ?: -1f
-        date_upload = Instant.tryParse(createdAt)
+        number = position.content.toDoubleOrNull() ?: Double.NaN
+        dateUpload = Instant.tryParse(createdAt)
     }
 }
 
@@ -315,23 +282,9 @@ private fun List<String>?.toCreditString(): String? = this
     ?.joinToString()
     ?.takeIf { it.isNotBlank() }
 
-private fun formatCount(count: Int): String = when {
-    count >= 1_000_000 -> {
-        val m = count / 1_000_000
-        val d = (count % 1_000_000) / 100_000
-        if (d == 0) "${m}M" else "$m.${d}M"
-    }
-    count >= 1_000 -> {
-        val k = count / 1_000
-        val d = (count % 1_000) / 100
-        if (d == 0) "${k}K" else "$k.${d}K"
-    }
-    else -> count.toString()
-}
-
 /** Caches the related list on the manga so opening it doesn't refetch the same details response. */
 internal fun List<SManga>.toMemo(): JsonObject = buildJsonObject {
-    put("related", map { RelatedMangaDto(it.url, it.title, it.thumbnail_url) }.toJsonElement())
+    put("related", map { RelatedMangaDto(it.url, it.title, it.thumbnailUrl) }.toJsonElement())
 }
 
 /** Cached related list, or null when absent or unreadable. Falls back to a network fetch then, never poisons the cache. */

@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.en.philiascans
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -25,7 +25,7 @@ class Item(
     fun toSManga(baseUrl: String) = SManga.create().apply {
         url = slug
         title = this@Item.title
-        thumbnail_url = coverImageUrl?.let { baseUrl.toHttpUrl().resolve(it)?.toString() }
+        thumbnailUrl = coverImageUrl?.let { baseUrl.toHttpUrl().resolve(it)?.toString() }
     }
 }
 
@@ -42,22 +42,17 @@ class DetailsResponse(
 ) {
     fun toSManga(baseUrl: String) = SManga.create().apply {
         title = this@DetailsResponse.title
-        description = buildString {
-            synopsis?.let { append(it) }
-            alternativeTitles?.takeIf { it.isNotEmpty() }?.let {
-                append("\n\nAlternative Titles:\n")
-                append(it.joinToString("\n") { altTitle -> "- $altTitle" })
-            }
-        }
+        description = synopsis
+        altTitles = alternativeTitles.orEmpty()
         author = authors?.joinToString { it.name }
         artist = artists?.joinToString { it.name }
-        genre = genres?.joinToString { it.name }
+        genres = this@DetailsResponse.genres?.map { it.name }.orEmpty()
         status = when (this@DetailsResponse.status?.lowercase()) {
-            "on_going" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "on_going" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
-        thumbnail_url = coverImageUrl?.let { baseUrl.toHttpUrl().resolve(it)?.toString() }
+        thumbnailUrl = coverImageUrl?.let { baseUrl.toHttpUrl().resolve(it)?.toString() }
     }
 }
 
@@ -93,11 +88,11 @@ class ChapterItem(
 
     fun toSChapter(mangaSlug: String): SChapter = SChapter.create().apply {
         url = "$mangaSlug/$slug"
-        val lock = if (isLocked) "🔒 " else ""
-        val validTitle = title?.takeIf { it.isNotBlank() && it != "null" && it != number }
-        name = lock + if (validTitle != null) "Chapter $number - $validTitle" else "Chapter $number"
-        date_upload = Instant.tryParse(publishedAt)
-        number.toFloatOrNull()?.let { chapter_number = it }
+        val validTitle = title?.takeIf { it.isNotBlank() && it != "null" && it != this@ChapterItem.number }
+        name = if (validTitle != null) "Chapter ${this@ChapterItem.number} - $validTitle" else "Chapter ${this@ChapterItem.number}"
+        if (isLocked) contentAccess = SChapter.ContentAccess.Locked
+        dateUpload = Instant.tryParse(publishedAt)
+        this@ChapterItem.number.toDoubleOrNull()?.let { number = it }
     }
 }
 

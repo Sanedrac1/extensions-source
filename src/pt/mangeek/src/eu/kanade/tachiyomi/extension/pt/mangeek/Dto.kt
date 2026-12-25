@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.extension.pt.mangeek
 
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -48,25 +48,17 @@ internal class MangaDto(
     fun toSManga(details: Boolean = false): SManga = SManga.create().apply {
         url = id.toString()
         title = this@MangaDto.title
-        thumbnail_url = thumbnail.normalizeImageUrl()
+        thumbnailUrl = thumbnail.normalizeImageUrl()
         status = when (finished) {
-            true -> SManga.COMPLETED
-            false -> SManga.ONGOING
-            null -> SManga.UNKNOWN
+            true -> SManga.Status.COMPLETED
+            false -> SManga.Status.ONGOING
+            null -> SManga.Status.UNKNOWN
         }
 
         if (details) {
-            description = buildString {
-                alternativeTitle
-                    ?.takeIf { it.isNotBlank() && !it.equals(this@MangaDto.title, ignoreCase = true) }
-                    ?.let {
-                        append("Título alternativo: ")
-                        append(it)
-                        append("\n\n")
-                    }
-                append(this@MangaDto.description)
-            }
-            genre = tags.joinToString()
+            description = this@MangaDto.description
+            altTitles = listOfNotNull(alternativeTitle)
+            genres = tags
             initialized = true
         }
     }
@@ -82,8 +74,8 @@ internal class ChapterDto(
         name = title
         CHAPTER_NUMBER.find(title)?.value
             ?.replace(',', '.')
-            ?.toFloatOrNull()
-            ?.let { chapter_number = it }
+            ?.toDoubleOrNull()
+            ?.let { number = it }
     }
 }
 

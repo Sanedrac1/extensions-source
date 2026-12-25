@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "InfinityScans"
-    versionCode = 17
+    versionCode = 19
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     source {
         lang = "en"

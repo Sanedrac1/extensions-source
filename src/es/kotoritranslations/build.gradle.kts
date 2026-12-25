@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Kotori Translations"
-    versionCode = 2
+    versionCode = 3
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         baseUrl = "https://kotoritranslations.online"

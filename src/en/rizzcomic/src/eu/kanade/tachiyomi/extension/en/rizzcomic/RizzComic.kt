@@ -4,13 +4,14 @@ import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.multisrc.mangathemesia.MangaThemesiaAlt
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.post
 import keiyoushi.network.rateLimit
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.parseAs
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -57,8 +58,8 @@ abstract class RizzComic : MangaThemesiaAlt() {
     override val listUrl = mangaUrlDirectory
     override val listSelector = "div.bsx a"
 
-    override suspend fun getPopularManga(page: Int) = getSearchMangaList(page, "", SortFilter.POPULAR)
-    override suspend fun getLatestUpdates(page: Int) = getSearchMangaList(page, "", SortFilter.LATEST)
+    override suspend fun getPopularMangaList(page: Int) = getSearchMangaList(page, "", SortFilter.POPULAR)
+    override suspend fun getLatestMangaList(page: Int) = getSearchMangaList(page, "", SortFilter.LATEST)
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val res = if (query.isNotEmpty()) {
@@ -120,6 +121,7 @@ abstract class RizzComic : MangaThemesiaAlt() {
 
     private fun parseSearchManga(response: Response): MangasPage {
         val result = response.parseAs<List<Comic>>()
+        val allGenres = genres
 
         val entries = result.map { comic ->
             SManga.create().apply {
@@ -129,26 +131,30 @@ abstract class RizzComic : MangaThemesiaAlt() {
                 author = listOfNotNull(comic.author, comic.serialization).joinToString()
                 artist = comic.artist
                 status = comic.status.parseStatus()
-                thumbnail_url = comic.cover?.let { "$baseUrl/assets/images/$it" }
-                genre = buildList {
+                thumbnailUrl = comic.cover?.let { "$baseUrl/assets/images/$it" }
+                genres = buildList {
                     add(comic.type?.capitalize())
                     comic.genreIds?.onEach { gId ->
-                        add(genres.firstOrNull { it.second == gId }?.first)
+                        add(allGenres.firstOrNull { it.second == gId }?.first)
                     }
-                }.filterNotNull().joinToString()
+                }.filterNotNull()
                 initialized = true
             }
         }
 
         return MangasPage(entries, false)
     }
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ) = super.fetchMangaUpdate(manga, chapters, fetchDetails, fetchChapters).apply {
-        this.manga.description = manga.description
+    ): SMangaUpdate {
+        val update = super.getMangaUpdate(manga, chapters, fetchDetails, fetchChapters)
+        return SMangaUpdate(
+            manga = { update.manga().apply { description = manga.description } },
+            chapters = update.chapters,
+        )
     }
 
     private fun String.capitalize() = replaceFirstChar {

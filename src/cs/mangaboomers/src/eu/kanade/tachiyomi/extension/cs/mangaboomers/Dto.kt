@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.cs.mangaboomers
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParseDateTime
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
@@ -37,7 +38,7 @@ class MangaDto(
     fun toSManga(baseUrl: HttpUrl) = SManga.create().apply {
         url = id.toString()
         title = name
-        thumbnail_url = thumbnail?.let { baseUrl.resolve(it)?.toString() }
+        thumbnailUrl = thumbnail?.let { baseUrl.resolve(it)?.toString() }
     }
 }
 
@@ -58,34 +59,24 @@ class MangaInfoDto(
     fun toSManga(baseUrl: HttpUrl) = SManga.create().apply {
         url = id.toString()
         title = name
-        thumbnail_url = thumbnail?.let { baseUrl.resolve(it)?.toString() }
+        thumbnailUrl = thumbnail?.let { baseUrl.resolve(it)?.toString() }
         author = this@MangaInfoDto.author?.takeIf { it.isNotBlank() }
-        genre = (genres.map { it.name } + listOfNotNull(type?.takeIf { it.isNotBlank() }))
-            .joinToString()
-            .takeIf { it.isNotEmpty() }
+        genres = (this@MangaInfoDto.genres.map { it.name } + listOfNotNull(type?.takeIf { it.isNotBlank() }))
         status = when (translateState?.trim()?.lowercase()) {
-            "překládá se" -> SManga.ONGOING
-            "dokončeno" -> SManga.COMPLETED
-            "hiatus", "pozastaveno" -> SManga.ON_HIATUS
-            "zrušeno" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "překládá se" -> SManga.Status.ONGOING
+            "dokončeno" -> SManga.Status.COMPLETED
+            "hiatus", "pozastaveno" -> SManga.Status.ON_HIATUS
+            "zrušeno" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
-        description = buildString {
-            this@MangaInfoDto.description?.takeIf { it.isNotBlank() }?.let { html ->
-                val body = Jsoup.parseBodyFragment(html).body()
-                val paragraphs = body.select("p").ifEmpty { listOf(body) }
-                append(paragraphs.map { it.text() }.filter { it.isNotBlank() }.joinToString("\n\n"))
-            }
-            val altNames = listOfNotNull(originalName, alternateNames).filter { it.isNotBlank() }
-            if (altNames.isNotEmpty()) {
-                if (isNotEmpty()) append("\n\n")
-                append("Alternativní názvy: ", altNames.joinToString())
-            }
-            state?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                if (isNotEmpty()) append("\n\n")
-                append("Stav originálu: ", it)
-            }
-        }.takeIf { it.isNotEmpty() }
+        originalLanguage = comicTypeLanguage(type)
+        description = this@MangaInfoDto.description?.takeIf { it.isNotBlank() }?.let { html ->
+            val body = Jsoup.parseBodyFragment(html).body()
+            val paragraphs = body.select("p").ifEmpty { listOf(body) }
+            paragraphs.map { it.text() }.filter { it.isNotBlank() }.joinToString("\n\n")
+        }
+        altTitles = listOfNotNull(originalName, alternateNames)
+        extraInfo = listOf(SManga.ExtraInfo("Stav originálu", state))
     }
 }
 
@@ -103,10 +94,10 @@ class ChapterDto(
 ) {
     fun toSChapter(mangaId: String) = SChapter.create().apply {
         url = id.toString()
-        val number = nameFixed.toFloatOrNull()
-        name = if (number != null) "$nameFixed. kapitola" else nameFixed
-        chapter_number = number ?: -1f
-        date_upload = dateFormat.tryParseDateTime(created?.date, siteZone)
+        val numberValue = nameFixed.toDoubleOrNull()
+        name = if (numberValue != null) "$nameFixed. kapitola" else nameFixed
+        number = numberValue ?: Double.NaN
+        dateUpload = dateFormat.tryParseDateTime(created?.date, siteZone)
         memo = buildJsonObject { put(MANGA_ID, mangaId) }
     }
 }

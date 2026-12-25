@@ -2,17 +2,17 @@ package eu.kanade.tachiyomi.extension.en.infinityscans
 
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.extractNextJs
 import keiyoushi.utils.extractNextJsRsc
@@ -63,9 +63,9 @@ abstract class InfinityScans : KeiSource() {
 
     // ============================== Popular + Latest ==============================
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getMangaList(page, SortType.Popularity.value)
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getMangaList(page, SortType.Popularity.value)
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getMangaList(page, SortType.Latest.value)
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getMangaList(page, SortType.Latest.value)
 
     private suspend fun getMangaList(page: Int, sort: String): MangasPage {
         val response = client.get("$baseUrl/api/comics?page=$page&sort=$sort", apiHeaders, Fetch.XHR)
@@ -125,16 +125,15 @@ abstract class InfinityScans : KeiSource() {
 
     override fun getMangaUrl(manga: SManga): String = "$baseUrl/comic/${manga.url}-$slugHash"
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate = coroutineScope {
-        val mangaDeferred = async { if (fetchDetails) getMangaDetails(manga) else manga }
-        val chaptersDeferred = async { if (fetchChapters) getChapterList(manga) else chapters }
-        SMangaUpdate(mangaDeferred.await(), chaptersDeferred.await())
-    }
+    ): SMangaUpdate = SMangaUpdate(
+        manga = { if (fetchDetails) getMangaDetails(manga) else manga },
+        chapters = { if (fetchChapters) getChapterList(manga) else chapters },
+    )
 
     private suspend fun getMangaDetails(manga: SManga): SManga {
         val url = "$baseUrl/comic/${manga.url}-$slugHash"
@@ -153,23 +152,15 @@ abstract class InfinityScans : KeiSource() {
         return SManga.create().apply {
             url = dto.uri.substringAfter("/")
             title = dto.name
-            description = buildString {
-                dto.description.content
-                    .firstOrNull()
-                    ?.content
-                    ?.joinToString(" ") { it.text }
-                    .orEmpty()
-                    .let { append(it) }
-
-                dto.altNames?.takeIf { it.isNotEmpty() }?.let {
-                    append("\n\nAlternative Title: ")
-                    append(it.joinToString(" · "))
-                }
-            }
+            description = dto.description.content
+                .firstOrNull()
+                ?.content
+                ?.joinToString(" ") { it.text }
+            altTitles = dto.altNames.orEmpty()
             author = dto.authors.joinToString { it.name }
-            genre = dto.genres.joinToString { it.name }
+            genres = dto.genres.map { it.name }
             status = dto.status.parseStatus()
-            thumbnail_url = "https://$cdnHost/${dto.cover}"
+            thumbnailUrl = "https://$cdnHost/${dto.cover}"
         }
     }
 
@@ -271,13 +262,14 @@ abstract class InfinityScans : KeiSource() {
 
     // ============================= Utilities =============================
 
-    private fun String?.parseStatus(): Int = when {
-        this == null -> SManga.UNKNOWN
-        listOf("ongoing", "publishing").any { this.contains(it, ignoreCase = true) } -> SManga.ONGOING
-        this.contains("hiatus", ignoreCase = true) -> SManga.ON_HIATUS
-        this.contains("completed", ignoreCase = true) -> SManga.COMPLETED
-        listOf("dropped", "cancelled").any { this.contains(it, ignoreCase = true) } -> SManga.CANCELLED
-        else -> SManga.UNKNOWN
+    private fun String?.parseStatus(): SManga.Status = when {
+        this == null -> SManga.Status.UNKNOWN
+        listOf("ongoing", "publishing").any { this.contains(it, ignoreCase = true) } -> SManga.Status.ONGOING
+        this.contains("hiatus", ignoreCase = true) -> SManga.Status.ON_HIATUS
+        this.contains("completed", ignoreCase = true) -> SManga.Status.COMPLETED
+        this.contains("dropped", ignoreCase = true) -> SManga.Status.DROPPED
+        this.contains("cancelled", ignoreCase = true) -> SManga.Status.CANCELLED
+        else -> SManga.Status.UNKNOWN
     }
 
     private fun Element.getInfo(name: String): String? = selectFirst("div:has(>span:matches($name:))")?.ownText()

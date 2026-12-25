@@ -5,20 +5,18 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.applicationContext
 import keiyoushi.utils.md5
 import keiyoushi.utils.parseAs
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.CacheControl
@@ -47,9 +45,9 @@ abstract class JabraScan : KeiSource() {
     // The site lists its works by their latest chapter, and has no other order
     override val supportsLatest = false
 
-    override suspend fun getPopularManga(page: Int) = MangasPage(getWorks().map { it.toSManga() }, false)
+    override suspend fun getPopularMangaList(page: Int) = MangasPage(getWorks().map { it.toSManga() }, false)
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = throw UnsupportedOperationException()
+    override suspend fun getLatestMangaList(page: Int): MangasPage = throw UnsupportedOperationException()
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val works = getWorks().filter { it.matches(query.trim()) }
@@ -73,16 +71,15 @@ abstract class JabraScan : KeiSource() {
         return "$baseUrl/#$workId/Chapter$number"
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate = coroutineScope {
-        val details = async { if (fetchDetails) getWorks().first { it.id == manga.url }.toSManga() else manga }
-        val chapterList = async { if (fetchChapters) getChapters(manga.url) else chapters }
-        SMangaUpdate(details.await(), chapterList.await())
-    }
+    ): SMangaUpdate = SMangaUpdate(
+        manga = { if (fetchDetails) getWorks().first { it.id == manga.url }.toSManga() else manga },
+        chapters = { if (fetchChapters) getChapters(manga.url) else chapters },
+    )
 
     // Like the site: the chapters out by today, newest first, and the PDFs only, as the .txt chapters are text
     private suspend fun getChapters(workId: String): List<SChapter> {

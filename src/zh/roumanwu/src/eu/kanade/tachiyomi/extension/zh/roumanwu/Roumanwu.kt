@@ -2,15 +2,15 @@ package eu.kanade.tachiyomi.extension.zh.roumanwu
 
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.extractNextJs
 import keiyoushi.utils.firstInstance
@@ -27,16 +27,17 @@ import java.time.format.DateTimeFormatter
 
 @Source
 abstract class Roumanwu : KeiSource() {
+
     override fun OkHttpClient.Builder.configureClient() = addInterceptor(ScrambledImageInterceptor())
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val url = "$baseUrl/books".toHttpUrl().newBuilder()
             .addQueryParameter("page", (page - 1).toString())
             .build()
         return parseMangaList(client.get(url, Fetch.DOCUMENT).asJsoup())
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val document = client.get("$baseUrl/home", Fetch.DOCUMENT).asJsoup()
         return parseHomePage(document, Regex("最近更新"))
     }
@@ -67,7 +68,7 @@ abstract class Roumanwu : KeiSource() {
         return parseMangaDetails(client.get("$baseUrl/books/$id", Fetch.DOCUMENT).asJsoup())
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -104,7 +105,7 @@ abstract class Roumanwu : KeiSource() {
         SManga.create().apply {
             title = it.selectFirst("h3")!!.text()
             url = it.attr("href")
-            thumbnail_url = it.selectFirst("img")!!.absUrl("src")
+            thumbnailUrl = it.selectFirst("img")!!.absUrl("src")
         }
     }
 
@@ -136,27 +137,21 @@ abstract class Roumanwu : KeiSource() {
 
         setUrlWithoutDomain(document.location())
         title = info.selectFirst("h1")!!.text()
-        thumbnail_url = document.selectFirst("img.site-detail-cover")!!.absUrl("src")
+        thumbnailUrl = document.selectFirst("img.site-detail-cover")!!.absUrl("src")
 
         val alias = info.selectFirst("p.site-book-alias")?.text()
         val synopsis = document.selectFirst("div.site-book-synopsis")?.text().orEmpty()
-        description = buildString {
-            if (!alias.isNullOrEmpty() && alias != title) {
-                append("別名: ")
-                append(alias)
-                append("\n\n")
-            }
-            append(synopsis)
-        }
+        altTitles = listOfNotNull(alias?.takeIf { it != title })
+        description = synopsis
 
         val data = info.select("dl.site-book-data dt").associate { dt ->
             dt.text() to dt.nextElementSibling()?.text().orEmpty()
         }
         author = data["作者"]
         status = when {
-            data["狀態"]?.startsWith("連載中") == true -> SManga.ONGOING
-            data["狀態"]?.startsWith("已完結") == true -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            data["狀態"]?.startsWith("連載中") == true -> SManga.Status.ONGOING
+            data["狀態"]?.startsWith("已完結") == true -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
 
         val genres = ArrayList<String>()
@@ -166,7 +161,7 @@ abstract class Roumanwu : KeiSource() {
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?.let { genres.add(it) }
-        genre = genres.joinToString()
+        this.genres = genres
     }
 
     private fun parseChapterList(document: Document): List<SChapter> {
@@ -182,7 +177,7 @@ abstract class Roumanwu : KeiSource() {
                 ZoneId.of("Asia/Taipei"),
             )
             if (date != 0L) {
-                chapters[0].date_upload = date
+                chapters[0].dateUpload = date
             }
         }
         return chapters

@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.ja.zebrack
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -33,7 +33,7 @@ class RankingEntries(
     fun toSManga() = SManga.create().apply {
         url = (info.magazineId ?: info.id).toString()
         title = name
-        thumbnail_url = thumbnail
+        thumbnailUrl = thumbnail
         memo = buildJsonObject {
             put("type", if (info.magazineId != null) TYPE_MAGAZINE else TYPE_TITLE)
         }
@@ -60,7 +60,7 @@ class LatestEntries(
     fun toSManga() = SManga.create().apply {
         url = id.toString()
         title = name
-        thumbnail_url = thumbnail
+        thumbnailUrl = thumbnail
         memo = buildJsonObject {
             put("type", TYPE_TITLE)
         }
@@ -81,7 +81,7 @@ class SearchEntries(
     fun toSManga() = SManga.create().apply {
         url = id.substringAfter("=")
         title = name
-        thumbnail_url = thumbnail
+        thumbnailUrl = thumbnail
         memo = buildJsonObject {
             put("type", if (id.contains("magazineId")) TYPE_MAGAZINE else TYPE_TITLE)
         }
@@ -110,7 +110,7 @@ class MagazineEntries(
     fun toSManga() = SManga.create().apply {
         url = id.toString()
         title = name
-        thumbnail_url = thumbnail?.thumb
+        thumbnailUrl = thumbnail?.thumb
         memo = buildJsonObject {
             put("type", TYPE_MAGAZINE)
         }
@@ -140,16 +140,11 @@ class MangaDetails(
     fun toSManga() = SManga.create().apply {
         title = name
         author = authors?.replace(",", ", ")
-        description = buildString {
-            info?.text?.let { append(it) }
-
-            if (!publisher.isNullOrBlank()) {
-                append("\n\nPublisher/Label: $publisher ")
-            }
-        }
-        genre = info?.genres?.mapNotNull { it.genreName }?.joinToString()
-        status = if (update != null) SManga.ONGOING else SManga.UNKNOWN
-        thumbnail_url = thumbnail?.portrait
+        description = info?.text
+        extraInfo = listOf(SManga.ExtraInfo("Publisher/Label", publisher))
+        genres = info?.genres?.mapNotNull { it.genreName }.orEmpty()
+        status = if (update != null) SManga.Status.ONGOING else SManga.Status.UNKNOWN
+        thumbnailUrl = thumbnail?.portrait
         memo = buildJsonObject {
             put("type", TYPE_TITLE)
         }
@@ -186,7 +181,7 @@ class MagazineDetails(
     fun toSManga() = SManga.create().apply {
         title = name
         description = update
-        thumbnail_url = magazineThumbnail?.thumbnail
+        thumbnailUrl = magazineThumbnail?.thumbnail
         memo = buildJsonObject {
             put("type", TYPE_MAGAZINE)
         }
@@ -220,9 +215,9 @@ class Chapter(
     val isLocked: Boolean
         get() = price != null && price > 0 && (purchased != null && purchased != 1)
     fun toSChapter() = SChapter.create().apply {
-        val lock = if (isLocked) "🔒 " else ""
         url = chapterId.toString()
-        name = lock + chapterName
+        name = chapterName
+        contentAccess = if (isLocked) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
         memo = buildJsonObject {
             put("type", TYPE_CHAPTER)
             put("titleId", titleId.toString())
@@ -260,11 +255,11 @@ class Volume(
 
     fun toSChapter() = SChapter.create().apply {
         val trial = if (isTrial && isFree != 1) "(Preview) " else ""
-        val lock = if (isLockedVolume) "🔒 " else ""
         val trimName = if (title != null) volumeName.replace(title, "").trim() else volumeName
         url = chapterId.toString()
-        uploadDate?.let { date_upload = it * 1000L }
-        name = lock + trial + "Volume - $trimName"
+        uploadDate?.let { dateUpload = it * 1000L }
+        name = trial + "Volume - $trimName"
+        contentAccess = if (isLockedVolume) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
         memo = buildJsonObject {
             put("type", TYPE_VOLUME)
             put("titleId", titleId.toString())
@@ -301,10 +296,10 @@ class Magazine(
 
     fun toSChapter() = SChapter.create().apply {
         val trial = if (isTrial) "(Preview) " else ""
-        val lock = if (isLockedMagazine) "🔒 " else ""
         url = issueId.toString()
-        uploadDate?.let { date_upload = it * 1000L }
-        name = lock + trial + title
+        uploadDate?.let { dateUpload = it * 1000L }
+        name = trial + title
+        contentAccess = if (isLockedMagazine) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
         memo = buildJsonObject {
             put("type", TYPE_ISSUE)
             put("magazineId", magazineId.toString())

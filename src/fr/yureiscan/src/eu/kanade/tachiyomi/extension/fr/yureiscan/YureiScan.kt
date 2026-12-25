@@ -1,18 +1,19 @@
 package eu.kanade.tachiyomi.extension.fr.yureiscan
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
-import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.source.model.UpdateStrategy
 import keiyoushi.utils.MarkdownDescription
 import keiyoushi.utils.asJsoup
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParseDate
 import okhttp3.HttpUrl
@@ -26,28 +27,28 @@ import java.time.format.DateTimeFormatter
 abstract class YureiScan : KeiSource() {
 
     // The series page lists every series at once
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val mangas = client.get("$baseUrl/manga_list.php", Fetch.DOCUMENT).asJsoup()
             .select("a.manga-card")
             .map { card ->
                 SManga.create().apply {
                     setUrlWithoutDomain(card.absUrl("href"))
                     title = card.selectFirst("h2")!!.text()
-                    thumbnail_url = card.selectFirst("img")?.absUrl("src")
+                    thumbnailUrl = card.selectFirst("img")?.absUrl("src")
                 }
             }
         return MangasPage(mangas, false)
     }
 
     // The home page only shows the last few releases
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val mangas = client.get(baseUrl, Fetch.DOCUMENT).asJsoup()
             .select("a.sortie-item")
             .map { release ->
                 SManga.create().apply {
                     url = "/manga.php?id=" + release.absUrl("href").toHttpUrl().queryParameter("id")!!
                     title = release.selectFirst(".sortie-title")!!.text()
-                    thumbnail_url = release.selectFirst("img")?.absUrl("src")
+                    thumbnailUrl = release.selectFirst("img")?.absUrl("src")
                 }
             }
             .distinctBy { it.url }
@@ -88,7 +89,7 @@ abstract class YureiScan : KeiSource() {
 
     private fun Document.pageId() = selectFirst("meta[property=og:url]")?.attr("content")?.toHttpUrlOrNull()?.queryParameter("id")
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -100,36 +101,38 @@ abstract class YureiScan : KeiSource() {
 
     private fun Document.toSManga() = SManga.create().apply {
         title = selectFirst("h1.manga-title")!!.text()
-        thumbnail_url = selectFirst("img.manga-cover")?.absUrl("src")
+        thumbnailUrl = selectFirst("img.manga-cover")?.absUrl("src")
         // Labels like "Statut :"
         val info = select(".manga-info-list li").associate { it.selectFirst("strong")!!.text().removeSuffix(" :") to it.ownText() }
         author = info["Auteur"]
         artist = info["Artiste"]
-        genre = select(".genres-list .genre-tag").joinToString { it.text() }.ifEmpty { null }
+        genres = select(".genres-list .genre-tag").map { it.text() }
+        originalLanguage = comicTypeLanguage(info["Type"])
         status = when (info["Statut"]?.lowercase()) {
-            "en cours" -> SManga.ONGOING
-            "terminé" -> SManga.COMPLETED
-            "abandonné" -> SManga.CANCELLED
-            "en pause" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "en cours" -> SManga.Status.ONGOING
+            "terminé" -> SManga.Status.COMPLETED
+            "abandonné" -> SManga.Status.DROPPED
+            "en pause" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
-        if (status == SManga.COMPLETED) update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
+        if (status == SManga.Status.COMPLETED) updateStrategy = UpdateStrategy.ONLY_FETCH_ONCE
+        rating = SManga.Rating.of(
+            selectFirst(".rating-avg-number")?.text()?.toDoubleOrNull(),
+            max = 5,
+            votes = selectFirst(".rating-avg-count")?.text()?.substringBefore(" ")?.toIntOrNull(),
+        )
         description = MarkdownDescription.Builder()
-            .rating(
-                selectFirst(".rating-avg-number")?.text()?.toDoubleOrNull(),
-                max = 5,
-                votes = selectFirst(".rating-avg-count")?.text()?.substringBefore(" ")?.toIntOrNull(),
-            )
-            .info(info["Type"], info["Commencé le"]?.let { "Commencé le $it" })
+            .info(info["Type"])
             .description(selectFirst(".synopsis-section p"))
             .build()
+        extraInfo = listOf(SManga.ExtraInfo("Commencé le", info["Commencé le"]))
     }
 
     private fun Document.toSChapters() = select("a.chapter-card").map { card ->
         SChapter.create().apply {
             setUrlWithoutDomain(card.absUrl("href"))
             name = card.selectFirst(".chapter-number")!!.text()
-            date_upload = DATE_FORMAT.tryParseDate(card.selectFirst(".chapter-date")?.text(), ZONE)
+            dateUpload = DATE_FORMAT.tryParseDate(card.selectFirst(".chapter-date")?.text(), ZONE)
         }
     }
 

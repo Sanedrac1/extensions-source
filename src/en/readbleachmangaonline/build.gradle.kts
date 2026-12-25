@@ -8,11 +8,10 @@ keiyoushi {
     name = "Read Bleach Manga Online"
     versionCode = 0
     contentWarning = ContentWarning.SAFE
-    libVersion = "1.6"
     theme = "mangacatalog"
 
     source {
         lang = "en"
-        baseUrl = "https://ww7.readbleachmanga.com"
+        baseUrl = "https://ww8.readbleachmanga.com"
     }
 }

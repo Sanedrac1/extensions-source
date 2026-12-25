@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.multisrc.imperiomanhwa
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -30,7 +31,7 @@ class MangaDto(
     fun toSManga() = SManga.create().apply {
         url = this@MangaDto.url
         title = this@MangaDto.title
-        thumbnail_url = cover
+        thumbnailUrl = cover
     }
 }
 
@@ -60,26 +61,22 @@ class SeriesDto(
     private val authors: List<NamedDto>,
     private val artists: List<NamedDto>,
 ) {
-    fun applyTo(manga: SManga, altNamesLabel: String, withTags: Boolean) = manga.apply {
+    fun applyTo(manga: SManga, withTags: Boolean) = manga.apply {
         title = this@SeriesDto.title
-        thumbnail_url = cover
+        thumbnailUrl = cover
         author = authors.joinToString { it.name }.ifEmpty { null }
         artist = artists.joinToString { it.name }.ifEmpty { null }
-        description = buildString {
-            synopsis?.let(::append)
-            if (altTitles.isNotEmpty()) {
-                if (isNotEmpty()) append("\n\n")
-                append(altNamesLabel, ": ", altTitles.joinToString())
-            }
-        }.ifEmpty { null }
-        genre = (listOfNotNull(type?.replaceFirstChar(Char::uppercase)) + genres.map { it.name } + tags.takeIf { withTags }.orEmpty().map { it.name })
-            .distinctBy(String::lowercase).joinToString().ifEmpty { null }
+        description = synopsis
+        altTitles = this@SeriesDto.altTitles
+        genres = (listOfNotNull(type?.replaceFirstChar(Char::uppercase)) + this@SeriesDto.genres.map { it.name } + tags.takeIf { withTags }.orEmpty().map { it.name })
+            .distinctBy(String::lowercase)
+        originalLanguage = comicTypeLanguage(type)
         status = when (this@SeriesDto.status) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "cancelled" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "cancelled" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
     }
 }
@@ -104,7 +101,7 @@ class ChapterDto(
     fun toSChapter(seriesUrl: String, date: Long) = SChapter.create().apply {
         url = "$seriesUrl$slug/"
         name = if (locked) "🔒 $label" else label
-        date_upload = date
+        dateUpload = date
     }
 }
 

@@ -1,17 +1,18 @@
 package eu.kanade.tachiyomi.extension.tr.monomanga
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.extractNextJs
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
@@ -33,7 +34,7 @@ abstract class MonoManga : KeiSource() {
 
     // ============================== Popular ==============================
 
-    override suspend fun getPopularManga(page: Int): MangasPage = parseMangaList("$baseUrl/manga?page=$page&sort=most_chapters".toHttpUrl())
+    override suspend fun getPopularMangaList(page: Int): MangasPage = parseMangaList("$baseUrl/manga?page=$page&sort=most_chapters".toHttpUrl())
 
     private suspend fun parseMangaList(url: HttpUrl): MangasPage {
         val document = client.get(url, Fetch.DOCUMENT).asJsoup()
@@ -46,7 +47,7 @@ abstract class MonoManga : KeiSource() {
                 SManga.create().apply {
                     setUrlWithoutDomain(a.absUrl("href"))
                     title = element.selectFirst("h3")?.text() ?: a.attr("title")
-                    thumbnail_url = element.selectFirst("img")?.attr("abs:src")
+                    thumbnailUrl = element.selectFirst("img")?.attr("abs:src")
                 }
             }
         val hasNextPage = document.select("nav[aria-label=Sayfalama] a[aria-label=Sonraki sayfa]:not([disabled])").isNotEmpty()
@@ -55,7 +56,7 @@ abstract class MonoManga : KeiSource() {
 
     // ============================== Latest ===============================
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = parseMangaList("$baseUrl/manga?page=$page&sort=newest".toHttpUrl())
+    override suspend fun getLatestMangaList(page: Int): MangasPage = parseMangaList("$baseUrl/manga?page=$page&sort=newest".toHttpUrl())
 
     // ============================== Search ===============================
 
@@ -90,7 +91,7 @@ abstract class MonoManga : KeiSource() {
 
     // ============================== Details ==============================
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -119,16 +120,17 @@ abstract class MonoManga : KeiSource() {
                 },
             )
         }
-        genre = tags.joinToString()
+        genres = tags
+        originalLanguage = comicTypeLanguage(dto.manga.type?.lowercase(Locale.ROOT))
 
         status = when (dto.manga.status?.lowercase(Locale.ROOT)) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "dropped" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "dropped" -> SManga.Status.DROPPED
+            else -> SManga.Status.UNKNOWN
         }
-        thumbnail_url = dto.manga.coverImage?.let {
+        thumbnailUrl = dto.manga.coverImage?.let {
             if (it.startsWith("http")) it else "https://cdn.monomanga.com.tr/$it"
         }
     }

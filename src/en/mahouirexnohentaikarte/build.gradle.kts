@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Mahouirexnohentaikarte"
-    versionCode = 57
+    versionCode = 58
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         lang = "en"

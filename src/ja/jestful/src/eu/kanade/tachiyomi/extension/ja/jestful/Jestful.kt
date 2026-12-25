@@ -2,17 +2,18 @@ package eu.kanade.tachiyomi.extension.ja.jestful
 
 import android.util.Base64
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.MarkdownDescription
 import keiyoushi.utils.asJsoup
+import keiyoushi.utils.parseCount
 import keiyoushi.utils.tryParseDateTime
 import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
@@ -41,15 +42,15 @@ abstract class Jestful : KeiSource() {
         return SManga.create().apply {
             setUrlWithoutDomain(link.absUrl("href"))
             title = element.selectFirst(".update-title a")!!.text()
-            thumbnail_url = fullResCover(element.selectFirst("img.update-cover-img")?.absUrl("src"))
+            thumbnailUrl = fullResCover(element.selectFirst("img.update-cover-img")?.absUrl("src"))
         }
     }
 
     // =============================== Popular ===============================
-    override suspend fun getPopularManga(page: Int) = mangasPageParse(client.get(listUrl(page, "views"), Fetch.DOCUMENT).asJsoup())
+    override suspend fun getPopularMangaList(page: Int) = mangasPageParse(client.get(listUrl(page, "views"), Fetch.DOCUMENT).asJsoup())
 
     // ================================ Latest ===============================
-    override suspend fun getLatestUpdates(page: Int) = mangasPageParse(client.get(listUrl(page, "last_update"), Fetch.DOCUMENT).asJsoup())
+    override suspend fun getLatestMangaList(page: Int) = mangasPageParse(client.get(listUrl(page, "last_update"), Fetch.DOCUMENT).asJsoup())
 
     // ================================= Search ===============================
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
@@ -104,7 +105,7 @@ abstract class Jestful : KeiSource() {
         }
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -120,24 +121,23 @@ abstract class Jestful : KeiSource() {
     private fun mangaDetailsParse(document: Document): SManga = SManga.create().apply {
         author = metaValue(document, "Author")
         artist = metaValue(document, "Artist")
-        genre = document.select(".genre-tag-pill").joinToString { it.text() }
+        genres = document.select(".genre-tag-pill").map { it.text() }
         status = when (document.selectFirst(".badge-status")?.text()?.lowercase()) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
-        thumbnail_url = fullResCover(document.selectFirst(".manga-detail-poster img")?.absUrl("src"))
+        thumbnailUrl = fullResCover(document.selectFirst(".manga-detail-poster img")?.absUrl("src"))
         description = MarkdownDescription.Builder()
             .description(document.selectFirst("#synopsis-content")?.text())
-            .apply {
-                ratingParts(document)?.let { (score, votes) -> rating(score, max = 5, votes = votes) }
-                field("Followers", metaValue(document, "Followers"))
-                field("Magazine", metaValue(document, "Magazine"))
-                field("Views", metaValue(document, "Views"))
-                field("Year", metaValue(document, "Released"))
-            }
-            .altTitles(altTitles(document), label = "Associated Name(s)")
             .build()
+        stats = SManga.Stats(views = metaValue(document, "Views")?.parseCount(), followers = metaValue(document, "Followers")?.parseCount())
+        rating = ratingParts(document)?.let { (score, votes) -> SManga.Rating.of(score, max = 5, votes = votes) }
+        altTitles = altTitles(document)
+        extraInfo = listOf(
+            SManga.ExtraInfo("Magazine", metaValue(document, "Magazine")),
+            SManga.ExtraInfo("Year", metaValue(document, "Released")),
+        )
     }
 
     // ================================ Chapters ==============================
@@ -146,7 +146,7 @@ abstract class Jestful : KeiSource() {
     private fun chapterFromElement(element: Element): SChapter = SChapter.create().apply {
         setUrlWithoutDomain(element.absUrl("href"))
         name = element.selectFirst(".chapter-name-text")!!.text()
-        date_upload = element.selectFirst(".chapter-meta-col span[title]")?.attr("title")
+        dateUpload = element.selectFirst(".chapter-meta-col span[title]")?.attr("title")
             ?.let { CHAPTER_DATE_FORMAT.tryParseDateTime(it, CHAPTER_ZONE) }
             ?: 0L
     }

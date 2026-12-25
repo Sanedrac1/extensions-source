@@ -7,9 +7,8 @@ plugins {
 keiyoushi {
     name = "Manhua Manga"
     theme = "mccms"
-    versionCode = 0
+    versionCode = 1
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     source {
         name = "漫画manga"

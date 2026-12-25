@@ -7,21 +7,23 @@ import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
-import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.source.model.UpdateStrategy
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getPreferencesLazy
+import keiyoushi.utils.languageTag
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.toJsonElement
+import keiyoushi.utils.toMangaLanguage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -86,7 +88,7 @@ abstract class GalleryAdults :
         if (supportsLatest) append("popular")
     }
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val url = popularMangaUrl.addPageUri(page)
         return parsePopularManga(client.get(url, Fetch.DOCUMENT).asJsoup())
     }
@@ -104,7 +106,7 @@ abstract class GalleryAdults :
     protected open fun popularMangaFromElement(element: Element): SManga = SManga.create().apply {
         title = element.mangaTitle()!!
         setUrlWithoutDomain(element.mangaUrl()!!)
-        thumbnail_url = element.mangaThumbnail()
+        thumbnailUrl = element.mangaThumbnail()
     }
 
     protected open fun popularMangaNextPageSelector(): String? = ".pagination li.active + li:not(.disabled), a[rel='next']"
@@ -115,7 +117,7 @@ abstract class GalleryAdults :
         if (mangaLang.isNotBlank()) append("language/$mangaLang")
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val url = latestUpdatesUrl.addPageUri(page)
         return parseLatestUpdates(client.get(url, Fetch.DOCUMENT).asJsoup())
     }
@@ -153,7 +155,7 @@ abstract class GalleryAdults :
                 SManga.create().apply {
                     title = document.mangaTitle("h1")!!
                     setUrlWithoutDomain("$baseUrl/$idPrefixUri/$id/")
-                    thumbnail_url = document.getCover()
+                    thumbnailUrl = document.getCover()
                 },
             ),
             false,
@@ -446,7 +448,7 @@ abstract class GalleryAdults :
             SManga.create().apply {
                 title = it.title
                 setUrlWithoutDomain(it.url)
-                thumbnail_url = it.thumbnail
+                thumbnailUrl = it.thumbnail
             }
         }
 
@@ -459,13 +461,13 @@ abstract class GalleryAdults :
 
     protected open fun relatedMangaSelector() = popularMangaSelector()
 
-    override suspend fun fetchRelatedMangaList(manga: SManga) = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
+    override suspend fun getRelatedMangaList(manga: SManga) = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
         .select(relatedMangaSelector())
         .searchMangaFromElements(hasNextPage = false)
 
     /* Details */
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -484,14 +486,22 @@ abstract class GalleryAdults :
 
     protected open fun parseMangaDetails(document: Document): SManga = document.selectFirst(mangaDetailInfoSelector)!!.run {
         SManga.create().apply {
-            update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
-            status = SManga.COMPLETED
+            updateStrategy = UpdateStrategy.ONLY_FETCH_ONCE
+            status = SManga.Status.COMPLETED
             mangaTitle("h1")?.let { title = it }
-            thumbnail_url = getCover()
-            genre = getInfo("Tags")
+            thumbnailUrl = getCover()
+            genres = getInfoList("Tags")
             author = getInfo("Artists").ifEmpty { getInfo("Groups") }
-            description = getDescription(document)
+            extraInfo = getExtraInfo(document)
+            altTitles = getAltTitles()
+            language = galleryLanguage()
         }
+    }
+
+    /** The gallery's language as a BCP 47 tag, in a source with `lang = "all"`. */
+    private fun Element.galleryLanguage(): String? {
+        if (lang != "all") return null
+        return getInfoList("Languages").mapNotNull { languageTag(it) }.toMangaLanguage()
     }
 
     protected open fun Element.getCover() = selectFirst(".cover img")?.imgAttr()
@@ -503,7 +513,9 @@ abstract class GalleryAdults :
     /**
      * Parsing document to extract info related to [tag].
      */
-    protected open fun Element.getInfo(tag: String): String = select(getInfoSelector(tag))
+    protected open fun Element.getInfo(tag: String): String = getInfoList(tag).joinToString()
+
+    protected fun Element.getInfoList(tag: String): List<String> = select(getInfoSelector(tag))
         .flatMap {
             listOf(
                 it.infoTagName(),
@@ -514,28 +526,15 @@ abstract class GalleryAdults :
         }
         .filter(String::isNotBlank)
         .sorted()
-        .joinToString()
 
-    protected open fun Element.getDescription(document: Document? = null): String = (
-        listOf("Parodies", "Characters", "Groups", "Languages", "Categories", "Category")
-            .mapNotNull { tag ->
-                getInfo(tag)
-                    .takeIf { it.isNotBlank() }
-                    ?.let { "**$tag**: $it" }
-            } +
-            listOfNotNull(
-                getInfoPages(document)
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { "**Pages**: $it" },
-                getInfoAlternativeTitle()
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { "**Alternative title**: $it" },
-                getInfoFullTitle()
-                    ?.takeIf { preferences.shortTitle && it.isNotBlank() }
-                    ?.let { "**Full title**: $it" },
-            )
-        )
-        .joinToString("\n\n")
+    protected open fun Element.getExtraInfo(document: Document? = null): List<SManga.ExtraInfo> = listOf("Parodies", "Characters", "Groups", "Languages", "Categories", "Category")
+        .map { tag -> SManga.ExtraInfo(tag, getInfo(tag)) } +
+        SManga.ExtraInfo("Pages", getInfoPages(document))
+
+    protected open fun Element.getAltTitles(): List<String> = listOfNotNull(
+        getInfoAlternativeTitle(),
+        getInfoFullTitle()?.takeIf { preferences.shortTitle },
+    )
 
     protected open fun Element.getInfoPages(document: Document? = null) = document?.totalPages()
 
@@ -551,9 +550,10 @@ abstract class GalleryAdults :
     protected open fun parseChapterList(document: Document, url: String): List<SChapter> = listOf(
         SChapter.create().apply {
             name = "Chapter"
-            scanlator = document.selectFirst(mangaDetailInfoSelector)
-                ?.getInfo("Groups")
-            date_upload = document.getTime()
+            scanlators = document.selectFirst(mangaDetailInfoSelector)
+                ?.getInfoList("Groups")
+                .orEmpty()
+            dateUpload = document.getTime()
             setUrlWithoutDomain(url)
         },
     )

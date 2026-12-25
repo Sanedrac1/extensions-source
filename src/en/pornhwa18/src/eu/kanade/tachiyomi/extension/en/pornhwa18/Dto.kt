@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.en.pornhwa18
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -26,7 +27,7 @@ class SeriesDto(
         url = id.toString()
         title = this@SeriesDto.title
         // The site's own covers on this IP host are dead; the same files are served by manhwa18.com
-        thumbnail_url = poster?.replace("/188.165.221.196/", "/manhwa18.com/")
+        thumbnailUrl = poster?.replace("/188.165.221.196/", "/manhwa18.com/")
         memo = buildJsonObject { put("slug", slug) }
     }
 
@@ -34,19 +35,15 @@ class SeriesDto(
         val tax = taxonomies.map { it.taxonomy }
         author = tax.filter { it.type == "author" }.joinToString { it.name }.ifEmpty { null }
         artist = tax.filter { it.type == "artist" }.joinToString { it.name }.ifEmpty { null }
-        genre = (listOfNotNull(type) + tax.filter { it.type == "genre" }.map { it.name }).joinToString()
-        description = buildString {
-            synopsis?.takeIf(String::isNotBlank)?.let { append(it) }
-            alter?.takeIf(String::isNotBlank)?.let {
-                if (isNotEmpty()) append("\n\n")
-                append("Alternative titles: ", it)
-            }
-        }
+        genres = (listOfNotNull(type) + tax.filter { it.type == "genre" }.map { it.name })
+        originalLanguage = comicTypeLanguage(type)
+        description = synopsis
+        altTitles = listOfNotNull(alter)
         status = when (this@SeriesDto.status) {
-            "on-going" -> SManga.ONGOING
-            "end" -> SManga.COMPLETED
-            "on-hold" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "on-going" -> SManga.Status.ONGOING
+            "end" -> SManga.Status.COMPLETED
+            "on-hold" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
     }
 
@@ -65,19 +62,19 @@ class TaxonomyDto(
 @Serializable
 class ChapterDto(
     private val id: Int,
-    private val chapter: Float,
+    private val chapter: Double,
     @SerialName("created_at") private val createdAt: String? = null,
     val images: Map<String, ImageDto> = emptyMap(),
 ) {
     fun toSChapter(seriesSlug: String) = SChapter.create().apply {
-        val number = chapter.toString().removeSuffix(".0")
+        val numberString = chapter.toString().removeSuffix(".0")
         url = id.toString()
-        name = "Chapter $number"
-        chapter_number = chapter
-        date_upload = Instant.tryParse(createdAt)
+        name = "Chapter $numberString"
+        number = chapter
+        dateUpload = Instant.tryParse(createdAt)
         memo = buildJsonObject {
             put("slug", seriesSlug)
-            put("chapter", number)
+            put("chapter", numberString)
         }
     }
 }

@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.en.hyakuro
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import keiyoushi.utils.tryParseDate
 import kotlinx.serialization.SerialName
@@ -41,25 +41,25 @@ class MangaAttributes(
     fun toSManga(baseUrl: String): SManga = SManga.create().apply {
         title = this@MangaAttributes.title
         url = "/manga/$slug"
-        thumbnail_url = cover?.data?.attributes?.url?.let { "$baseUrl/backend$it" }
+        thumbnailUrl = cover?.data?.attributes?.url?.let { "$baseUrl/backend$it" }
         author = this@MangaAttributes.author
         artist = this@MangaAttributes.artist
         status = when (this@MangaAttributes.status) {
-            "Ongoing" -> SManga.ONGOING
-            "Completed" -> SManga.COMPLETED
-            "Dropped" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "Ongoing" -> SManga.Status.ONGOING
+            "Completed" -> SManga.Status.COMPLETED
+            "Dropped" -> SManga.Status.DROPPED
+            else -> SManga.Status.UNKNOWN
         }
 
         description = synopsis
-        genre = (
+        genres = (
             categories?.plus(
                 listOfNotNull(
                     "Longstrip".takeIf { longstrip == true },
                     "Oneshot".takeIf { oneshot == true },
                 ),
             )
-            )?.joinToString()
+            ).orEmpty()
     }
 }
 
@@ -81,14 +81,14 @@ class CoverAttributes(
 @Serializable
 class ChapterInListDto(
     val id: Int,
-    @SerialName("Chapter") val chapter: Float,
+    @SerialName("Chapter") val chapter: Double,
     @SerialName("Title") private val title: String?,
     @SerialName("TranslatedOn") private val translatedOn: String?,
     @SerialName("Pages") val pages: PageListDto?,
 ) {
     fun toSChapter(mangaSlug: String, parent: MangaAttributes): SChapter = SChapter.create().apply {
         url = "$mangaSlug#$chapter#$id"
-        val chapterStr = if (chapter % 1 == 0f) {
+        val chapterStr = if (chapter % 1 == 0.0) {
             chapter.toInt().toString()
         } else {
             chapter.toString()
@@ -101,11 +101,11 @@ class ChapterInListDto(
             else -> "Chapter $chapterStr"
         }
         val date = translatedOn ?: parent.publishedAt
-        date_upload = when {
+        dateUpload = when {
             date?.contains("T") == true -> Instant.tryParse(date)
             else -> dateFormat.tryParseDate(date)
         }
-        chapter_number = chapter
+        number = chapter
     }
 }
 

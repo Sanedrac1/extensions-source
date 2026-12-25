@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.en.omoi
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -24,25 +24,20 @@ class DetailsDto(
     fun toSManga(): SManga = SManga.create().apply {
         url = "$slug#$uuid"
         title = name
-        thumbnail_url = image?.webp?.maxBy { it.width }?.url?.replace(Regex("""/\d+_"""), "/2400_")
+        thumbnailUrl = image?.webp?.maxBy { it.width }?.url?.replace(Regex("""/\d+_"""), "/2400_")
         author = creators?.joinToString { it.name }
         description = buildString {
             append(shortDescription)
             if (!credits.isNullOrBlank()) {
                 append("\n\n$credits")
             }
-            if (!altTitles.isNullOrEmpty()) {
-                append("\n\nAlternative Titles:")
-                altTitles
-                    .map { it.name }
-                    .forEach { append("\n$it") }
-            }
             if (!releaseSchedule.isNullOrBlank()) {
                 append("\n\n$releaseSchedule")
             }
         }
-        genre = tags?.joinToString { it }
-        status = if (isComplete == true) SManga.COMPLETED else SManga.ONGOING
+        altTitles = this@DetailsDto.altTitles.orEmpty().map { it.name }
+        genres = tags.orEmpty()
+        status = if (isComplete == true) SManga.Status.COMPLETED else SManga.Status.ONGOING
     }
 }
 
@@ -87,8 +82,9 @@ class Chapter(
         val chapter = "Chapter $label"
         val fullTitle = if (title != null) "$chapter - $title" else chapter
         val upcoming = if (isUpcoming == true) "$fullTitle - [Upcoming]" else fullTitle
-        name = if (isLocked) "🔒 $upcoming" else upcoming
-        date_upload = Instant.tryParse(releaseDate)
+        name = upcoming
+        contentAccess = if (isLocked) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
+        dateUpload = Instant.tryParse(releaseDate)
     }
 }
 

@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.tr.mangawt
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -34,26 +35,21 @@ class MangaDto(
     fun toSManga() = SManga.create().apply {
         url = slug
         title = this@MangaDto.title
-        thumbnail_url = coverUrl
+        thumbnailUrl = coverUrl
         author = this@MangaDto.author?.ifBlank { null }
         artist = this@MangaDto.artist?.ifBlank { null }
-        genre = buildList {
+        genres = buildList {
             type?.let(::add)
-            addAll(genres)
-        }.joinToString().ifBlank { null }
-        description = buildString {
-            this@MangaDto.description?.let { append(it.trim()) }
-            if (altTitles.isNotEmpty()) {
-                if (isNotEmpty()) append("\n\n")
-                append("Alternatif isimler: ")
-                append(altTitles.joinToString())
-            }
-        }.ifBlank { null }
+            addAll(this@MangaDto.genres)
+        }
+        originalLanguage = comicTypeLanguage(type)
+        description = this@MangaDto.description?.trim()
+        altTitles = this@MangaDto.altTitles
         status = when (this@MangaDto.status) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
     }
 }
@@ -61,7 +57,7 @@ class MangaDto(
 @Serializable
 class ChapterDto(
     @SerialName("_id") private val id: String,
-    val number: Float,
+    val number: Double,
     private val title: String,
     private val locked: Boolean = false,
     private val lockExpiresAt: String? = null,
@@ -73,12 +69,13 @@ class ChapterDto(
         memo = buildJsonObject {
             put("mangaId", mangaId)
             put("slug", slug)
-            put("number", number.toString().removeSuffix(".0"))
+            put("number", this@ChapterDto.number.toString().removeSuffix(".0"))
             if (locked) put("lockedUntil", Instant.tryParse(lockExpiresAt))
         }
-        name = if (locked) "$title 🔒" else title
-        chapter_number = number
-        date_upload = Instant.tryParse(publishAt ?: createdAt)
+        name = title
+        contentAccess = if (locked) SChapter.ContentAccess.Locked else SChapter.ContentAccess.Open
+        number = this@ChapterDto.number
+        dateUpload = Instant.tryParse(publishAt ?: createdAt)
     }
 }
 

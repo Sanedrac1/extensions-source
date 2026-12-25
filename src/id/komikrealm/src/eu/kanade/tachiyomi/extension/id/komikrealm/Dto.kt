@@ -1,8 +1,9 @@
 package eu.kanade.tachiyomi.extension.id.komikrealm
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.MarkdownDescription
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -60,7 +61,7 @@ class Series(
     fun toSManga() = SManga.create().apply {
         url = path
         title = this@Series.title
-        thumbnail_url = poster?.let(::imageUrl)
+        thumbnailUrl = poster?.let(::imageUrl)
     }
 
     fun toDetails() = toSManga().apply {
@@ -70,15 +71,16 @@ class Series(
             .mapValues { (_, list) -> list.distinctBy { it.lowercase() } }
         author = names["author"]?.joinToString()
         artist = names["artist"]?.joinToString()
-        genre = (listOf(type) + names["genre"].orEmpty()).joinToString()
+        genres = (listOf(type) + names["genre"].orEmpty())
+        originalLanguage = comicTypeLanguage(type)
         description = MarkdownDescription.Builder()
             .description(synopsis)
-            .field("Alternative titles", alter)
             .build()
+        altTitles = listOfNotNull(alter)
         status = when (this@Series.status) {
-            "on-going" -> SManga.ONGOING
-            "end" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "on-going" -> SManga.Status.ONGOING
+            "end" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
     }
 
@@ -91,11 +93,11 @@ class Chapter(
     @SerialName("created_at") private val createdAt: String? = null,
 ) {
     fun toSChapter(seriesPath: String) = SChapter.create().apply {
-        val number = chapter.toString().removeSuffix(".0")
-        url = "${seriesPath}chapter-$number/"
-        name = "Chapter $number"
-        chapter_number = chapter.toFloat()
-        date_upload = Instant.tryParse(createdAt)
+        val numberString = chapter.toString().removeSuffix(".0")
+        url = "${seriesPath}chapter-$numberString/"
+        name = "Chapter $numberString"
+        number = chapter
+        dateUpload = Instant.tryParse(createdAt)
     }
 }
 

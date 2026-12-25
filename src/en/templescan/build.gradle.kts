@@ -6,13 +6,12 @@ plugins {
 
 keiyoushi {
     name = "Temple Scan"
-    versionCode = 69
+    versionCode = 74
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         lang = "en"
-        baseUrl = "https://templetoons.com"
+        baseUrl = "https://templecomic.com"
         versionId = 3
     }
 

@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Rule34Comic"
-    versionCode = 2
+    versionCode = 3
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         lang = "en"

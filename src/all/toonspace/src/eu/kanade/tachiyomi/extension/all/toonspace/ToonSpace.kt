@@ -1,19 +1,17 @@
 package eu.kanade.tachiyomi.extension.all.toonspace
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -21,10 +19,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 @Source
 abstract class ToonSpace : KeiSource() {
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getToons(toonsUrl(page).addQueryParameter("sort[0]", POPULAR_SORT).build())
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getToons(toonsUrl(page).addQueryParameter("sort[0]", POPULAR_SORT).build())
 
     // The series of the latest episodes, newest first
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val url = apiUrl("episodes")
             .addQueryParameter("fields[0]", "index")
             .addQueryParameter("populate[toon][fields][0]", "title")
@@ -80,17 +78,15 @@ abstract class ToonSpace : KeiSource() {
 
     override fun getMangaUrl(manga: SManga): String = "$baseUrl/t/${manga.url}"
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate = coroutineScope {
-        val details = if (fetchDetails) async { getToon("urlSlug", manga.url)!!.toSManga() } else null
-        val chapterList = if (fetchChapters) async { getChapters(manga.url) } else null
-
-        SMangaUpdate(details?.await() ?: manga, chapterList?.await() ?: chapters)
-    }
+    ): SMangaUpdate = SMangaUpdate(
+        manga = { if (fetchDetails) getToon("urlSlug", manga.url)!!.toSManga() else manga },
+        chapters = { if (fetchChapters) getChapters(manga.url) else chapters },
+    )
 
     private suspend fun getToon(field: String, value: String): ToonDto? {
         val url = apiUrl("toons")

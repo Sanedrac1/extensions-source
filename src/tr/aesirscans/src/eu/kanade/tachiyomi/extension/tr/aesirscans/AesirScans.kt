@@ -2,12 +2,12 @@ package eu.kanade.tachiyomi.extension.tr.aesirscans
 
 import eu.kanade.tachiyomi.multisrc.zeistmanga.ZeistManga
 import eu.kanade.tachiyomi.multisrc.zeistmanga.ZeistMangaDto
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.parseAs
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -32,7 +32,7 @@ abstract class AesirScans : ZeistManga() {
 
     override val statusOnGoingList = super.statusOnGoingList + listOf("devam ediyor")
     override val statusCompletedList = super.statusCompletedList + listOf("tamamlandı")
-    override val statusCancelledList = super.statusCancelledList + listOf("bırakıldı")
+    override val statusDroppedList = super.statusDroppedList + listOf("bırakıldı")
 
     // Chapter links lead to their series, the post that carries the same label
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {

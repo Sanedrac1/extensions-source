@@ -1,15 +1,15 @@
 package eu.kanade.tachiyomi.extension.all.pandachaika
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.toJsonString
 import keiyoushi.zip.dataRange
@@ -48,10 +48,10 @@ abstract class PandaChaika : KeiSource() {
     private val ehentaiRegex = Regex("""(?:https?://)?e-hentai\.org/g/""")
 
     // Popular
-    override suspend fun getPopularManga(page: Int): MangasPage = parseSearch(client.get("$baseSearchUrl/?tags=$searchLang&sort=rating&apply=&json=&page=$page", Fetch.XHR))
+    override suspend fun getPopularMangaList(page: Int): MangasPage = parseSearch(client.get("$baseSearchUrl/?tags=$searchLang&sort=rating&apply=&json=&page=$page", Fetch.XHR))
 
     // Latest
-    override suspend fun getLatestUpdates(page: Int): MangasPage = parseSearch(client.get("$baseSearchUrl/?tags=$searchLang&sort=public_date&apply=&json=&page=$page", Fetch.XHR))
+    override suspend fun getLatestMangaList(page: Int): MangasPage = parseSearch(client.get("$baseSearchUrl/?tags=$searchLang&sort=public_date&apply=&json=&page=$page", Fetch.XHR))
 
     private fun parsePageRange(query: String, minPages: Int = 1, maxPages: Int = 9999): Pair<Int, Int> {
         val num = query.filter(Char::isDigit).toIntOrNull() ?: -1
@@ -115,7 +115,7 @@ abstract class PandaChaika : KeiSource() {
     }
 
     private suspend fun searchFirstArchive(url: String): MangasPage {
-        val archive = client.get(url, Fetch.XHR).parseAs<ArchiveResponse>().archives.getOrNull(0)?.toSManga() ?: throw Exception("Not Found")
+        val archive = client.get(url, Fetch.XHR).parseAs<ArchiveResponse>().archives.getOrNull(0)?.toSManga(lang) ?: throw Exception("Not Found")
         return MangasPage(listOf(archive), false)
     }
 
@@ -130,7 +130,7 @@ abstract class PandaChaika : KeiSource() {
             .find {
                 it.id == id
             }
-            ?.toSManga()
+            ?.toSManga(lang)
             ?: throw Exception("Invalid ID")
 
         return MangasPage(listOf(archive), false)
@@ -139,7 +139,7 @@ abstract class PandaChaika : KeiSource() {
     private fun parseSearch(response: Response): MangasPage {
         val library = response.parseAs<ArchiveResponse>()
 
-        val mangas = library.archives.map(LongArchive::toSManga)
+        val mangas = library.archives.map { it.toSManga(lang) }
 
         val hasNextPage = library.hasNext
 
@@ -217,7 +217,7 @@ abstract class PandaChaika : KeiSource() {
 
     // Details & Chapters
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -230,7 +230,7 @@ abstract class PandaChaika : KeiSource() {
         val chapter = SChapter.create().apply {
             name = "Chapter"
             url = archive.download.substringBefore("/download/")
-            date_upload = archive.posted * 1000
+            dateUpload = archive.posted * 1000
         }
 
         return SMangaUpdate(manga, listOf(chapter))

@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "DGManga"
-    versionCode = 4
+    versionCode = 6
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     source {
         lang = "uk"
