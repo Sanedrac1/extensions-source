@@ -310,10 +310,10 @@ abstract class IkigaiMangas : KeiSource() {
     private val readerMutex = Mutex()
 
     override suspend fun getPageList(chapter: SChapter): List<Page> = readerMutex.withLock {
-        val pages = fetchPageUrls(chapter) ?: run {
-            requestReaderPass(getChapterUrl(chapter))
-            checkNotNull(fetchPageUrls(chapter)) { LOCKED_PAGES_ERROR }
-        }
+        val pages = fetchPageUrls(chapter)
+            ?: requestReaderPass(getChapterUrl(chapter)).ifEmpty {
+                checkNotNull(fetchPageUrls(chapter)) { LOCKED_PAGES_ERROR }
+            }
         pages.mapIndexed { i, url -> Page(i, imageUrl = url) }
     }
 
@@ -324,9 +324,11 @@ abstract class IkigaiMangas : KeiSource() {
         return document.select("main img[alt^=Página]").map { it.absUrl("src").replace(" ", "%20") }
     }
 
-    private suspend fun requestReaderPass(url: String) {
+    // Returns the page URLs from the unlocked WebView DOM so hosts that don't sync HttpOnly
+    // reader-pass cookies (e.g. `rk` on a redirected reader domain in Suwayomi/KCEF) still succeed.
+    private suspend fun requestReaderPass(url: String): List<String> {
         try {
-            runWebView<Unit>(timeout = 60.seconds) {
+            return runWebView<List<String>>(timeout = 60.seconds) {
                 userAgent = headers["User-Agent"]!!
 
                 // Its full-screen ad opens over the check
@@ -338,35 +340,63 @@ abstract class IkigaiMangas : KeiSource() {
                 var shown = false
                 var challengedSince: TimeMark? = null
                 var challengeShown = false
+                var unlockedPolls = 0
                 poll {
                     evaluateJs(
                         """
                             (() => {
                                 if (document.readyState === "loading") return "loading";
                                 if (!document.querySelector("main")) return window._cf_chl_opt ? "challenge" : "loading";
+                                const imgs = Array.from(document.querySelectorAll("main img[alt^='Página']"), (img) => img.src).filter(Boolean);
                                 const rest = document.querySelector("$LOCKED_PAGES_AREA");
-                                if (!rest) return "unlocked";
+                                if (!rest) {
+                                    const lockedCount = Number(document.documentElement.dataset.ikGate ?? -1);
+                                    if (imgs.length === 0 && document.readyState !== "complete") return "loading";
+                                    if (lockedCount >= 0 && imgs.length <= lockedCount) return "waiting_pages";
+                                    return imgs;
+                                }
+                                document.documentElement.dataset.ikGate = String(imgs.length);
                                 return rest.querySelector(".loading-spinner") ? "loading" : "check";
                             })()
                         """.trimIndent(),
                     ) { state ->
-                        when (state.parseAs<String?>()) {
-                            "unlocked" -> resolve(Unit)
-                            "loading" -> {
+                        val raw = state.trim()
+                        when {
+                            raw == "\"loading\"" -> {
                                 challengedSince = null
                                 challengeShown = false
+                                unlockedPolls = 0
                                 hideFromUser()
                             }
+                            raw == "\"waiting_pages\"" -> {
+                                if (++unlockedPolls >= 3) {
+                                    evaluateJs(
+                                        """Array.from(document.querySelectorAll("main img[alt^='Página']"), (img) => img.src).filter(Boolean)""",
+                                    ) { finalState ->
+                                        val finalRaw = finalState.trim()
+                                        resolve(
+                                            if (finalRaw.startsWith("[")) {
+                                                finalRaw.parseAs<List<String>>().map { it.replace(" ", "%20") }
+                                            } else {
+                                                emptyList()
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                             // Shown once per challenge: the whole page would show once the ticked checkbox is gone
-                            "challenge" -> if (!challengeShown) {
+                            raw == "\"challenge\"" -> if (!challengeShown) {
                                 val since = challengedSince ?: TimeSource.Monotonic.markNow().also { challengedSince = it }
                                 if (since.elapsedNow() >= CHALLENGE_GRACE) challengeShown = showToUser(TURNSTILE_AREA)
                             }
                             // Called again while shown, as a rotation hides it and the puzzle changes the area
-                            "check" -> if (showToUser(CHECK_AREA)) {
+                            raw == "\"check\"" -> if (showToUser(CHECK_AREA)) {
                                 shown = true
                             } else if (!shown) {
                                 reject(Exception(LOCKED_PAGES_ERROR))
+                            }
+                            raw.startsWith("[") -> {
+                                resolve(raw.parseAs<List<String>>().map { it.replace(" ", "%20") })
                             }
                         }
                     }
